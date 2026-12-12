@@ -1,0 +1,12 @@
+rp — regular paving histograms for DuckDB
+Copyright 2026 Örjan Lundberg
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product implements the algorithms of the distributed-histogram-trees
+reference implementation (https://gitlab.com/tilowiklund/distributed-histogram-trees,
+Copyright 2017 Tilo Wiklund, Apache License 2.0). No code is copied; it is a
+reimplementation in C++ following NOTES.md.
+
+Build scaffolding derives from duckdb/extension-template (MIT, Copyright
+Stichting DuckDB Foundation); see LICENSES/duckdb-extension-template-MIT.txt.
