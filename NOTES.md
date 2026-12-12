@@ -286,3 +286,39 @@ targets, the CRAP gate) and none of its numerics. Deviations are recorded here a
    `STRUCT(d, D, lo, hi, priority, threshold, n, cells STRUCT(label, count)[], leaves STRUCT(label, depth,
    count, volume, density)[])`. The tree functions take that STRUCT. The BLOB (`rp_to_blob`/`rp_from_blob`/
    `rp_merge_states`) stores the cells and leaves, so it round-trips exactly and merges exactly.
+
+## 11. Later references: SparksInTheDark and SparkDensityTree-examples
+
+- **SparksInTheDark** (https://github.com/gallenaxel/SparksInTheDark, Apache-2.0, `c0a1837`). It is the
+  maintained continuation of the reference: Wiklund 2017, Graner 2022, Sandstedt 2023, about 7.5k lines of
+  Scala. Its README links arXiv:2012.14847.
+- **SparkDensityTree-examples** (https://github.com/lamastex/SparkDensityTree-examples, Apache-2.0,
+  `2cf1b6d`). Databricks notebooks (1 TB uniform and line mixtures in 2D and 10D, normal MDE). Every one
+  uses the new pipeline: `quickToLabeled(tree, depth, points)`, `getCountLimit`,
+  `mergeLeavesHistogram(tree, counts, countLimit, depthLimit)`, then `getMDE(hist, validation, ...)`.
+
+What changed relative to the original reference:
+
+1. **The midpoint convention flipped to the paper's.** `Rectangle.isStrictLeftOfCentre` changed from
+   `v(along) <= centre` to `v(along) < centre`. The fast labeller `WidestSplitTree.quickDescendBox`
+   (SpatialTree.scala ~165, added 3fde3b5 2023-06-08) does
+   `if (point(axis) >= mid) { low(axis) = mid; bit = 1 } else { high(axis) = mid }`, so a point exactly
+   on the midpoint goes **right**. The old iterative `SplitEstimator.splitAndCountFrom` still has
+   `x(along) <= centre` (left), so the newer repo is internally inconsistent. Its production path
+   (quickToLabeled, used by every example) is the paper's half-open convention.
+2. **`WidestSplitTree.cellAt` is fixed** (`at.lefts.reverse.tail zip splits`), which confirms the defect in
+   Section 8.
+3. **Single-pass labelling at a fixed depth, then bottom-up merging, is how it is now done.**
+   `quickToLabeled` maps each point to its depth-D label in O(D) (iterating lo/hi, `mid = (low+high)/2.0`,
+   the same arithmetic as ours), then `reduceByKey`. `mergeLeavesRDD` / `maximalCountSubtreeGeneration`
+   merge left-to-right sorted cells into maximal subtrees with `count <= countLimit`. That is the same
+   tree as splitting top-down while `count > countLimit` (SEB). This validates our design.
+   `getCountLimit` raises the limit to the largest depth-D cell count if that exceeds it ("the user
+   should be able to continue on anyway"). We keep over-full depth-D cells as leaves instead, which
+   yields the same tree for every cell above depth D.
+4. **SPC is gone from the production path.** Only SEB (count limit) is used.
+5. **Model selection is MDE.** `getMDE` (MinimumDistanceEstimation.scala:575) is a minimum-distance
+   (Scheffé tournament) estimate over histograms along the coarsening path, scored on a held-out
+   *validation* set (also labelled with quickToLabeled). `looL2ErrorApprox` and `logPenalisedLik` are
+   still present but unused by the examples. A possible future `rp_select(method := 'mde', validation
+   := ...)`; not in the agreed API.
