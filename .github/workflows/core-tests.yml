@@ -1,0 +1,26 @@
+#
+# The core (src/core) under ASan/UBSan and ThreadSanitizer, without DuckDB. The SQL tests (test/sql) run in
+# MainDistributionPipeline.yml on every platform the DuckDB v2.0.1 distribution pipeline builds.
+#
+name: Core tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  core:
+    name: test_core + test_threads (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive   # the Makefile includes extension-ci-tools makefiles
+      - run: make test_core
+      - run: make test_threads

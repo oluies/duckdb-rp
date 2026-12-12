@@ -1,0 +1,93 @@
+# name: test/sql/rp_cell.test
+# description: rp_cell on hand-computed 1D/2D cases (NOTES.md, Decisions 1: x >= mid goes right, closed root box)
+# group: [sql]
+
+require rp
+
+# 1D, root [0,1], D = 1: 0.25 < 0.5 left -> 0b10 = 2; the midpoint goes right -> 0b11 = 3
+query IIII
+SELECT rp_cell([0.25], [0.0], [1.0], 1), rp_cell([0.5], [0.0], [1.0], 1),
+       rp_cell([0.0], [0.0], [1.0], 1), rp_cell([1.0], [0.0], [1.0], 1);
+----
+2	3	2	3
+
+# D = 2: 0.5 -> R then 0.5 < 0.75 L = 0b110; 0.75 -> R R = 0b111; 0.25 -> L then 0.25 >= 0.25 R = 0b101
+query III
+SELECT rp_cell([0.5], [0.0], [1.0], 2), rp_cell([0.75], [0.0], [1.0], 2), rp_cell([0.25], [0.0], [1.0], 2);
+----
+6	7	5
+
+# D = 0 is the root
+query I
+SELECT rp_cell([0.3], [0.0], [1.0], 0);
+----
+1
+
+# 2D root [0,2] x [0,1]: split axes 0, 0, 1 (widths 2,1 -> 1,1 tie -> lowest index -> 0.5,1)
+# (1, 0.5): R (x0 >= 1), L (1 < 1.5), R (0.5 >= 0.5) -> 0b1101 = 13
+# (0.3, 0.9): L, L, R -> 0b1001 = 9; corners: hi -> 0b1111 = 15, lo -> 0b1000 = 8
+query IIII
+SELECT rp_cell([1.0, 0.5], [0.0, 0.0], [2.0, 1.0], 3), rp_cell([0.3, 0.9], [0.0, 0.0], [2.0, 1.0], 3),
+       rp_cell([2.0, 1.0], [0.0, 0.0], [2.0, 1.0], 3), rp_cell([0.0, 0.0], [0.0, 0.0], [2.0, 1.0], 3);
+----
+13	9	15	8
+
+# outside the closed box, NaN, NULL inputs and NULL elements -> NULL
+query IIIIII
+SELECT rp_cell([1.5], [0.0], [1.0], 1), rp_cell([-0.0001], [0.0], [1.0], 1), rp_cell(['nan'::DOUBLE], [0.0], [1.0], 1),
+       rp_cell(NULL, [0.0], [1.0], 1), rp_cell([NULL::DOUBLE], [0.0], [1.0], 1), rp_cell([0.5], [0.0], [1.0], NULL);
+----
+NULL	NULL	NULL	NULL	NULL	NULL
+
+# D = 127 fills all 128 bits of UHUGEINT: hi -> 2^128 - 1, lo -> 2^127
+query II
+SELECT rp_cell([1.0], [0.0], [1.0], 127), rp_cell([0.0], [0.0], [1.0], 127);
+----
+340282366920938463463374607431768211455	170141183460469231731687303715884105728
+
+# the depth is the index of the most significant bit; the depth-k ancestor is label >> (D - k)
+query II
+SELECT bit_length(rp_cell([1.0, 0.5], [0.0, 0.0], [2.0, 1.0], 3)::BIT) - bit_position('1'::BIT, rp_cell([1.0, 0.5], [0.0, 0.0], [2.0, 1.0], 3)::BIT),
+       rp_cell([1.0, 0.5], [0.0, 0.0], [2.0, 1.0], 3) >> 2;
+----
+3	3
+
+# ARRAY and FLOAT arguments are cast to DOUBLE[]
+query II
+SELECT rp_cell([1.0, 0.5]::DOUBLE[2], [0.0, 0.0]::DOUBLE[2], [2.0, 1.0]::DOUBLE[2], 3),
+       rp_cell([1.0, 0.5]::FLOAT[], [0, 0], [2, 1], 3);
+----
+13	13
+
+# many rows, lo/hi changing between rows (the per-chunk paving cache):
+# 0.25 in [0,1] L; 0.75 in [0,1] R; 0.75 in [0.5,1.5] (mid 1.0) L; 1.4 in [0.5,1.5] R
+query I
+SELECT list(rp_cell([x], [lo], [lo + 1.0], 1) ORDER BY i)
+FROM (VALUES (1, 0.25, 0.0), (2, 0.75, 0.0), (3, 0.75, 0.5), (4, 1.4, 0.5)) t(i, x, lo);
+----
+[2, 3, 2, 3]
+
+statement error
+SELECT rp_cell([0.5, 0.5], [0.0], [1.0], 3);
+----
+x, lo and hi must have the same length
+
+statement error
+SELECT rp_cell([0.5], [0.0], [1.0], 128);
+----
+must be between 0 and 127
+
+statement error
+SELECT rp_cell([0.5], [0.0], [1.0], -1);
+----
+must be between 0 and 127
+
+statement error
+SELECT rp_cell([0.5], [1.0], [1.0], 3);
+----
+finite lo[i] < hi[i]
+
+statement error
+SELECT rp_cell([0.5], [NULL::DOUBLE], [1.0], 3);
+----
+must not contain NULL

@@ -10,3 +10,28 @@ OVERRIDE_GIT_DESCRIBE ?= v2.0.1
 
 # Include the Makefile from extension-ci-tools
 include extension-ci-tools/makefiles/duckdb_extension.Makefile
+
+.PHONY: test_core test_threads help
+
+CXX ?= c++
+CORE_SOURCES := src/core/rp_label.cpp
+CORE_CXXFLAGS := -std=c++17 -g -O1 -fno-omit-frame-pointer -Wall -Wextra -Werror -Isrc/include
+
+# Standalone tests of src/core under AddressSanitizer + UndefinedBehaviorSanitizer (no DuckDB needed).
+test_core:
+	@mkdir -p build
+	$(CXX) $(CORE_CXXFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+		test/core/test_core.cpp $(CORE_SOURCES) -o build/test_core
+	build/test_core
+
+# The core on 8 threads under ThreadSanitizer, compared with a single-threaded pass (no DuckDB needed).
+test_threads:
+	@mkdir -p build
+	$(CXX) $(CORE_CXXFLAGS) -fsanitize=thread -pthread test/core/test_threads.cpp $(CORE_SOURCES) -o build/test_threads
+	TSAN_OPTIONS=halt_on_error=1 build/test_threads
+
+help:
+	@echo "make release | debug  - build DuckDB v2.0.1 and build/{release,debug}/extension/rp/rp.duckdb_extension"
+	@echo "make test             - SQL logic tests (test/sql) against the release build"
+	@echo "make test_core        - core tests under ASan/UBSan (no DuckDB)"
+	@echo "make test_threads     - core on 8 threads under ThreadSanitizer (no DuckDB)"

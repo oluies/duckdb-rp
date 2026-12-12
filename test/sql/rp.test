@@ -1,18 +1,15 @@
 # name: test/sql/rp.test
-# description: test rp extension
+# description: the rp extension loads and registers its functions
 # group: [sql]
 
-# Before we load the extension, this will fail
 statement error
-SELECT rp('Sam');
+SELECT rp_cell([0.5], [0.0], [1.0], 1);
 ----
-Catalog Error: Scalar Function with name rp does not exist!
+does not exist
 
-# Require statement will ensure this test is run with this extension loaded
 require rp
 
-# Confirm the extension works
 query I
-SELECT rp('Sam');
+SELECT count(*) FROM duckdb_functions() WHERE function_name = 'rp_cell';
 ----
-...........🦆 Sam
+1

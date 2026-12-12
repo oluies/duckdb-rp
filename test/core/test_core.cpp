@@ -1,0 +1,140 @@
+// Standalone tests of src/core (no DuckDB), run under ASan/UBSan by `make test_core`.
+// Expected values are derived by hand; the arithmetic is in the comments.
+#include "rp_core.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <string>
+#include <vector>
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+#define CHECK(cond)                                                                                                    \
+	do {                                                                                                               \
+		g_checks++;                                                                                                    \
+		if (!(cond)) {                                                                                                 \
+			g_failures++;                                                                                              \
+			std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);                              \
+		}                                                                                                              \
+	} while (0)
+
+#define CHECK_THROWS(stmt)                                                                                             \
+	do {                                                                                                               \
+		bool thrown = false;                                                                                           \
+		try {                                                                                                          \
+			stmt;                                                                                                      \
+		} catch (const rp::Error &) {                                                                                  \
+			thrown = true;                                                                                             \
+		}                                                                                                              \
+		CHECK(thrown);                                                                                                 \
+	} while (0)
+
+using rp::Label;
+using rp::Paving;
+
+static std::string CellStr(const Paving &p, std::vector<double> x) {
+	std::vector<double> work(2 * p.d);
+	Label lab;
+	if (!rp::CellOf(p, x.data(), work.data(), &lab)) {
+		return "NULL";
+	}
+	return rp::ToString(lab);
+}
+
+static void TestLabelOps() {
+	Label r = Label::Root();
+	CHECK(r.Depth() == 0);
+	CHECK(r.Child(0).lo == 2 && r.Child(1).lo == 3);
+	// 2^64: 63 left steps after the first, then depth 64
+	Label l = r;
+	for (int i = 0; i < 64; i++) {
+		l = l.Child(0);
+	}
+	CHECK(l.hi == 1 && l.lo == 0 && l.Depth() == 64);
+	CHECK(l.Ancestor(64) == r);
+	CHECK(l.Ancestor(1).lo == (uint64_t(1) << 63) && l.Ancestor(1).hi == 0);
+	// all ones at depth 127 = 2^128 - 1
+	Label ones = r;
+	for (int i = 0; i < 127; i++) {
+		ones = ones.Child(1);
+	}
+	CHECK(ones.Depth() == 127);
+	CHECK(rp::ToString(ones) == "340282366920938463463374607431768211455");
+	CHECK(ones.Ancestor(127) == r);
+	CHECK(ones.Ancestor(126).lo == 3);
+	CHECK(rp::ToString(Label {0, 13}) == "13");
+	CHECK((Label {0, 5} < Label {1, 0}));
+}
+
+static void TestSplitOrder() {
+	// widths (2, 1): axis 0 (-> 1, 1), tie -> axis 0 (-> 0.5, 1), axis 1 (-> 0.5, 0.5), tie -> axis 0
+	double lo[2] = {0, 0}, hi[2] = {2, 1};
+	auto o = rp::SplitOrder(lo, hi, 2, 4);
+	CHECK((o == std::vector<int> {0, 0, 1, 0}));
+	// cube in 3D cycles 0, 1, 2, 0, ...
+	double clo[3] = {0, 0, 0}, chi[3] = {1, 1, 1};
+	CHECK((rp::SplitOrder(clo, chi, 3, 5) == std::vector<int> {0, 1, 2, 0, 1}));
+}
+
+static void TestCells1D() {
+	double lo = 0, hi = 1;
+	Paving p1 = Paving::Make(&lo, &hi, 1, 1);
+	CHECK(CellStr(p1, {0.25}) == "2"); // 0.25 < 0.5: left -> 0b10
+	CHECK(CellStr(p1, {0.5}) == "3");  // midpoint goes right -> 0b11
+	CHECK(CellStr(p1, {0.0}) == "2");  // lo is inside
+	CHECK(CellStr(p1, {1.0}) == "3");  // hi is inside (closed root box)
+	CHECK(CellStr(p1, {1.5}) == "NULL");
+	CHECK(CellStr(p1, {-0.1}) == "NULL");
+	CHECK(CellStr(p1, {NAN}) == "NULL");
+	Paving p2 = Paving::Make(&lo, &hi, 1, 2);
+	CHECK(CellStr(p2, {0.5}) == "6");  // right [0.5,1], then 0.5 < 0.75 left -> 0b110
+	CHECK(CellStr(p2, {0.75}) == "7"); // right, then 0.75 >= 0.75 right -> 0b111
+	CHECK(CellStr(p2, {0.25}) == "5"); // left [0,0.5], then 0.25 >= 0.25 right -> 0b101
+	CHECK(CellStr(p2, {1.0}) == "7");
+	Paving p0 = Paving::Make(&lo, &hi, 1, 0);
+	CHECK(CellStr(p0, {0.3}) == "1");
+	Paving p127 = Paving::Make(&lo, &hi, 1, 127);
+	CHECK(CellStr(p127, {1.0}) == "340282366920938463463374607431768211455");
+	// lo goes left at every level: 2^127
+	CHECK(CellStr(p127, {0.0}) == "170141183460469231731687303715884105728");
+}
+
+static void TestCells2D() {
+	// root [0,2] x [0,1], order 0, 0, 1 (TestSplitOrder)
+	double lo[2] = {0, 0}, hi[2] = {2, 1};
+	Paving p = Paving::Make(lo, hi, 2, 3);
+	// (1, 0.5): x0 >= 1 R, x0 [1,2]; 1 < 1.5 L, x0 [1,1.5]; x1 0.5 >= 0.5 R -> 0b1101
+	CHECK(CellStr(p, {1, 0.5}) == "13");
+	// (0.3, 0.9): L [0,1]; 0.3 < 0.5 L; 0.9 >= 0.5 R -> 0b1001
+	CHECK(CellStr(p, {0.3, 0.9}) == "9");
+	CHECK(CellStr(p, {2, 1}) == "15"); // corner hi: R R R
+	CHECK(CellStr(p, {0, 0}) == "8");  // corner lo: L L L
+	CHECK(CellStr(p, {2.1, 0}) == "NULL");
+	CHECK(p.root_volume == 2.0);
+	CHECK(p.VolumeAt(3) == 0.25);
+}
+
+static void TestValidation() {
+	double lo[2] = {0, 0}, hi[2] = {1, 1}, bad[2] = {1, 0};
+	CHECK_THROWS(Paving::Make(lo, hi, 2, 128));
+	CHECK_THROWS(Paving::Make(lo, hi, 2, -1));
+	CHECK_THROWS(Paving::Make(lo, bad, 2, 3)); // hi[1] == lo[1]
+	CHECK_THROWS(Paving::Make(lo, hi, 0, 3));
+	double inf_hi[1] = {INFINITY};
+	CHECK_THROWS(Paving::Make(lo, inf_hi, 1, 3));
+	double big_lo[1] = {-1.7e308}, big_hi[1] = {1.7e308}; // width overflows
+	CHECK_THROWS(Paving::Make(big_lo, big_hi, 1, 3));
+}
+
+int main() {
+	TestLabelOps();
+	TestSplitOrder();
+	TestCells1D();
+	TestCells2D();
+	TestValidation();
+	std::printf("test_core: %d checks, %d failures\n", g_checks, g_failures);
+	return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}

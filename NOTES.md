@@ -270,7 +270,23 @@ targets, the CRAP gate) and none of its numerics. Deviations are recorded here a
   provides the latter two with no external dependency.
 - `src/functions/`: C-API bindings (through `duckdb.h` inside the host, as emeans does).
 - `src/cpp/`: C++-API bindings, each listed with its reason.
-- (to be filled in per milestone)
+- Functions, by layer:
+
+  | SQL function | Layer | Why |
+  |---|---|---|
+  | `rp_cell` | C API (`src/functions/rp_cell.cpp`) | A positional scalar: LIST(DOUBLE) x3, INTEGER -> UHUGEINT, errors through `duckdb_scalar_function_set_error`. Nothing needs the C++ API. |
+
+  The C-API files are C++ (they share the C++ core) but include only `duckdb.h`, never DuckDB's C++
+  headers. *Deviation from emeans*, whose `src/functions` are C11.
+
+## 12. Milestones
+
+- M1 `rp_cell` (done). M2 `rp_histogram` + serialisation. M3 `rp_density`/`rp_leaves`. M4 coarsening path +
+  selection. M5 `rp_merge_states` + benchmarks.
+- **M6 (requested 2026-12-12): documentation like duck-emeans.** A Docusaurus site with an "explained" page
+  that annotates every formula (KaTeX). A marimo notebook (`make notebook`) that recomputes each formula in
+  Python and asserts equality with the built extension. A Scala.js + Laminar playground
+  (`web/playground`, Mill) on DuckDB-WASM (`wasm_eh` build of the extension), published by `pages.yml`.
 
 ## Decisions (confirmed by the user, 2026-12-12)
 
