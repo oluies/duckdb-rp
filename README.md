@@ -1,102 +1,94 @@
-# Quack
+# rp: regular paving histograms for DuckDB
 
-This repository is based on https://github.com/duckdb/extension-template, check it out if you want to build and ship your own DuckDB extension.
+A DuckDB (v2.0.1) extension for the distributed adaptive multivariate histogram of
+Sainudiin, Tucker & Wiklund, [*Scalable Multivariate Histograms*](https://arxiv.org/abs/2012.14847).
+A histogram is a *statistical regular paving*: a root box split again and again at the midpoint of its
+first widest side, each cell a node of a binary tree.
 
----
+Every point is labelled once with its cell at a maximal depth D. The adaptive tree, its coarsening path
+and the model selection are then derived from the aggregated `(label, count)` table without another
+pass over the data, so DuckDB's parallel, spillable aggregation does the heavy work.
 
-This extension, Quack, allow you to ... <extension_goal>.
+> **Status: work in progress.** Milestone M1 (`rp_cell`) is done. The rest of the API below is agreed
+> and being built; see [NOTES.md](NOTES.md), Section 12.
 
+## Status
 
-## Building
-### Managing dependencies
-DuckDB extensions uses VCPKG for dependency management. Enabling VCPKG is very simple: follow the [installation instructions](https://vcpkg.io/en/getting-started) or just run the following:
-```shell
-git clone https://github.com/Microsoft/vcpkg.git
-./vcpkg/bootstrap-vcpkg.sh
-export VCPKG_TOOLCHAIN_PATH=`pwd`/vcpkg/scripts/buildsystems/vcpkg.cmake
-```
-Note: VCPKG is only required for extensions that want to rely on it for dependency management. If you want to develop an extension without dependencies, or want to do your own dependency management, just skip this step. Note that the example extension uses VCPKG to build with a dependency for instructive purposes, so when skipping this step the build may not work without removing the dependency.
+| Milestone | Functions | State |
+|---|---|---|
+| M1 | `rp_cell` | done |
+| M2 | `rp_histogram` aggregate, `rp_to_blob` / `rp_from_blob` (versioned binary format, FORMAT.md) | in progress |
+| M3 | `rp_density`, `rp_leaves` | planned |
+| M4 | `rp_coarsening_path`, `rp_select` (LOO-CV, penalised likelihood) | planned |
+| M5 | `rp_merge_states`, `rp_histogram_stream`, benchmarks (1e6 to 1e8 points, d = 2 and 10) | planned |
+| M6 | "explained" docs with a marimo notebook, Scala.js + Laminar playground on DuckDB-WASM | planned |
 
-### Build steps
-Now to build the extension, run:
-```sh
-make
-```
-The main binaries that will be built are:
-```sh
-./build/release/duckdb
-./build/release/test/unittest
-./build/release/extension/quack/quack.duckdb_extension
-```
-- `duckdb` is the binary for the duckdb shell with the extension code automatically loaded.
-- `unittest` is the test runner of duckdb. Again, the extension is already linked into the binary.
-- `quack.duckdb_extension` is the loadable binary as it would be distributed.
+## Usage (available now)
 
-## Running the extension
-To run the extension code, simply start the shell with `./build/release/duckdb`.
-
-Now we can use the features from the extension directly in DuckDB. The template contains a single scalar function `quack()` that takes a string arguments and returns a string:
-```
-D select quack('Jane') as result;
-┌───────────────┐
-│    result     │
-│    varchar    │
-├───────────────┤
-│ Quack Jane 🐥 │
-└───────────────┘
-```
-
-## Running the tests
-Different tests can be created for DuckDB extensions. The primary way of testing DuckDB extensions should be the SQL tests in `./test/sql`. These SQL tests can be run using:
-```sh
-make test
-```
-
-### Installing the deployed binaries
-To install your extension binaries from S3, you will need to do two things. Firstly, DuckDB should be launched with the
-`allow_unsigned_extensions` option set to true. How to set this will depend on the client you're using. Some examples:
-
-CLI:
-```shell
-duckdb -unsigned
-```
-
-Python:
-```python
-con = duckdb.connect(':memory:', config={'allow_unsigned_extensions' : 'true'})
-```
-
-NodeJS:
-```js
-db = new duckdb.Database(':memory:', {"allow_unsigned_extensions": "true"});
-```
-
-Secondly, you will need to set the repository endpoint in DuckDB to the HTTP url of your bucket + version of the extension
-you want to install. To do this run the following SQL query in DuckDB:
 ```sql
-SET custom_extension_repository='bucket.s3.eu-west-1.amazonaws.com/<your_extension_name>/latest';
-```
-Note that the `/latest` path will allow you to install the latest extension version available for your current version of
-DuckDB. To specify a specific version, you can pass the version instead.
+LOAD 'build/release/extension/rp/rp.duckdb_extension';
 
-After running these steps, you can install and load your extension using the regular INSTALL/LOAD commands in DuckDB:
+-- The depth-D cell of a point in the root box [lo, hi], as a UHUGEINT label:
+-- root = 1, left child 2n, right child 2n + 1; depth = index of the most significant bit.
+SELECT rp_cell([1.0, 0.5], [0.0, 0.0], [2.0, 1.0], 3);   -- 13 = 0b1101: right, left, right
+```
+
+- Each split is at the midpoint of the box's **first widest** coordinate. A point with `x >= mid` goes
+  right and `x < mid` goes left (the paper's convention, and SparksInTheDark's).
+- The root box is closed `[lo, hi]`. A point outside it, or with a NaN or NULL coordinate, gives NULL.
+- `0 <= D <= 127`: a label needs D + 1 bits of a UHUGEINT. A dimension mismatch, a bad box or D out of
+  range is an error.
+- `x`, `lo` and `hi` may be `DOUBLE[]`, `FLOAT[]` or fixed-size arrays.
+
+## Planned API
+
 ```sql
-INSTALL quack;
-LOAD quack;
+rp_histogram(x DOUBLE[], lo DOUBLE[], hi DOUBLE[], D INTEGER,
+             priority VARCHAR := 'seb', threshold DOUBLE := ...)      -- aggregate -> STRUCT
+rp_leaves(h)            -> TABLE(label UHUGEINT, depth INT, count BIGINT, volume DOUBLE, density DOUBLE)
+rp_density(h, x DOUBLE[]) -> DOUBLE
+rp_coarsening_path(h, tau := 1.0) -> TABLE(step, n_leaves, loglik, penalty, loocv_score)
+rp_select(h, method := 'loocv', tau := 1.0) -> STRUCT
+rp_to_blob(h) / rp_from_blob(b) / rp_merge_states(a BLOB, b BLOB)
+rp_histogram_stream(query, ...)  -- GROUP BY label in DuckDB (spillable) when distinct cells approach n
 ```
 
-## Setting up CLion
+- **SEB** (statistically equivalent blocks): split a cell while `count > threshold` (default 10).
+- **SPC** (support carving): split while `count > n/2` or `(1 - count/n) * vol / root_vol > threshold`
+  (default 0.001).
 
-### Opening project
-Configuring CLion with this extension requires a little work. Firstly, make sure that the DuckDB submodule is available.
-Then make sure to open `./duckdb/CMakeLists.txt` (so not the top level `CMakeLists.txt` file from this repo) as a project in CLion.
-Now to fix your project path go to `tools->CMake->Change Project Root`([docs](https://www.jetbrains.com/help/clion/change-project-root-directory.html)) to set the project root to the root dir of this repo.
+The exact formulas, where each comes from, and where the paper and the reference code disagree are in
+[NOTES.md](NOTES.md).
 
-### Debugging
-To set up debugging in CLion, there are two simple steps required. Firstly, in `CLion -> Settings / Preferences -> Build, Execution, Deploy -> CMake` you will need to add the desired builds (e.g. Debug, Release, RelDebug, etc). There's different ways to configure this, but the easiest is to leave all empty, except the `build path`, which needs to be set to `../build/{build type}`, and CMake Options to which the following flag should be added, with the path to the extension CMakeList:
+## Building and testing
 
+DuckDB and extension-ci-tools are git submodules (DuckDB pinned at v2.0.1).
+
+```sh
+git clone --recurse-submodules https://github.com/oluies/duckdb-rp
+GEN=ninja make release      # DuckDB + build/release/extension/rp/rp.duckdb_extension
+make test                   # SQL logic tests (test/sql)
+make test_core              # core tests under ASan/UBSan, no DuckDB needed
+make test_threads           # core on 8 threads under ThreadSanitizer
 ```
--DDUCKDB_EXTENSION_CONFIGS=<path_to_the_exentension_CMakeLists.txt>
-```
 
-The second step is to configure the unittest runner as a run/debug configuration. To do this, go to `Run -> Edit Configurations` and click `+ -> Cmake Application`. The target and executable should be `unittest`. This will run all the DuckDB tests. To specify only running the extension specific tests, add `--test-dir ../../.. [sql]` to the `Program Arguments`. Note that it is recommended to use the `unittest` executable for testing/development within CLion. The actual DuckDB CLI currently does not reliably work as a run target in CLion.
+The extension is C++17 with no dependencies beyond DuckDB. `src/core` holds the algorithm and has no
+DuckDB headers. `src/functions` registers on DuckDB's stable C API. `src/cpp` holds the C++ entry point
+and the functions that need the C++ API. NOTES.md, Section 10 gives the reason for each.
+
+## References
+
+- R. Sainudiin, W. Tucker, T. Wiklund, *Scalable Multivariate Histograms*, arXiv:2012.14847 (2020).
+- [distributed-histogram-trees](https://gitlab.com/tilowiklund/distributed-histogram-trees) (Wiklund,
+  Scala/Spark, Apache-2.0): the original reference implementation.
+- [SparksInTheDark](https://github.com/gallenaxel/SparksInTheDark) and
+  [SparkDensityTree-examples](https://github.com/lamastex/SparkDensityTree-examples) (Apache-2.0): its
+  maintained continuation and examples.
+- Project layout after [duck-emeans](https://github.com/hugr-lab/duck-emeans) (MIT).
+
+No code is copied from these projects. The algorithms are reimplemented from the paper and the
+reference.
+
+## License
+
+Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
