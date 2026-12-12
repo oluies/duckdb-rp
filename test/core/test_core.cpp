@@ -1,5 +1,6 @@
 // Standalone tests of src/core (no DuckDB), run under ASan/UBSan by `make test_core`.
 // Expected values are derived by hand; the arithmetic is in the comments.
+#include "check.hpp"
 #include "rp_core.hpp"
 
 #include <cmath>
@@ -9,28 +10,10 @@
 #include <string>
 #include <vector>
 
-static int g_failures = 0;
-static int g_checks = 0;
+int g_failures = 0;
+int g_checks = 0;
 
-#define CHECK(cond)                                                                                                    \
-	do {                                                                                                               \
-		g_checks++;                                                                                                    \
-		if (!(cond)) {                                                                                                 \
-			g_failures++;                                                                                              \
-			std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond);                              \
-		}                                                                                                              \
-	} while (0)
-
-#define CHECK_THROWS(stmt)                                                                                             \
-	do {                                                                                                               \
-		bool thrown = false;                                                                                           \
-		try {                                                                                                          \
-			stmt;                                                                                                      \
-		} catch (const rp::Error &) {                                                                                  \
-			thrown = true;                                                                                             \
-		}                                                                                                              \
-		CHECK(thrown);                                                                                                 \
-	} while (0)
+void RunHistTests();
 
 using rp::Label;
 using rp::Paving;
@@ -148,6 +131,7 @@ int main() {
 	TestCells1D();
 	TestCells2D();
 	TestValidation();
+	RunHistTests();
 	std::printf("test_core: %d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

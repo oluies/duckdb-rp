@@ -10,3 +10,7 @@ reimplementation in C++ following NOTES.md.
 
 Build scaffolding derives from duckdb/extension-template (MIT, Copyright
 Stichting DuckDB Foundation); see LICENSES/duckdb-extension-template-MIT.txt.
+
+tools/crap (crap.py, crap_cpp.py and its tests) derives from hugr-lab/duck-emeans
+(MIT, Copyright 2026 Örjan Lundberg); crap_cpp.py is kept identical across the
+hugr-lab extension repositories.
