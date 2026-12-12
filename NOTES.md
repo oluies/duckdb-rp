@@ -66,7 +66,7 @@ Reference `SpatialTree.scala`:
   [x_iota, mid(x_iota)) on coordinate iota so that the intersection of the left and right child boxes is
   empty". A point on the midpoint goes **right**.
 
-Asked the user which to follow (see "Decisions" below).
+Resolved: the paper's convention, which SparksInTheDark also adopted (see Section 11 and Decisions).
 
 ## 3. Priority functions (SEB and SPC)
 
@@ -274,12 +274,15 @@ targets, the CRAP gate) and none of its numerics. Deviations are recorded here a
 
 ## Decisions (confirmed by the user, 2026-12-12)
 
-1. **Midpoint: the reference convention.** `x[axis] <= centre` goes left, `>` goes right. The root box is
-   closed `[lo, hi]`, so points with any coordinate outside it get label NULL. A point at `hi` lands in the
-   right-most cell.
+1. **Midpoint: the paper / SparksInTheDark convention** (revised after Section 11; the first answer was
+   the 2017 reference). `x[axis] >= mid` goes right (bit 1, `lo = mid`), `x < mid` goes left (`hi = mid`),
+   with `mid = (lo + hi) / 2.0` on the current box, as in `quickDescendBox`. The root box is closed
+   `[lo, hi]`: a point with any coordinate outside it, or NaN, gets label NULL. `x == hi` is inside and lands
+   in the right-most cell.
 2. **threshold is DOUBLE.** SEB splits iff `count > threshold` (default 10, the reference's `countLim`).
-   SPC splits iff `(1 - count/n) * vol / root_vol > threshold` (default 0.001, the reference's test
-   `lims`), with real division. The SPC priority is reported normalised by the root volume.
+   SPC splits iff `count > n/2 || (1 - count/n) * vol / root_vol > threshold` (default 0.001): the
+   reference's test `lims` with its integer division fixed. Without the `count > n/2` term the root
+   (priority 0) never splits (found by CodeRabbit; confirmed with the user). The SPC priority is reported normalised by the root volume.
 3. **Penalty uses the reference's m (non-empty leaves).** `penalty = m / tau`, with a named
    `tau DOUBLE := 1.0` on `rp_coarsening_path` and `rp_select`. `loglik = sum c log(c / (n vol))`.
 4. **The STRUCT carries the cells.** `rp_histogram` returns
