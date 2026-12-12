@@ -129,6 +129,15 @@ static void TestValidation() {
 	CHECK_THROWS(Paving::Make(big_lo, big_hi, 1, 3));
 	double hl[1] = {1e308}, hh[1] = {1.5e308}; // root lo + hi overflows
 	CHECK_THROWS(Paving::Make(hl, hh, 1, 3));
+	// root volume 1e200 * 1e200 * 1e-200 = 1e200 fits although the running product 1e400 would not
+	double vl[3] = {0, 0, 0}, vh[3] = {1e200, 1e200, 1e-200};
+	Paving pv = Paving::Make(vl, vh, 3, 0);
+	CHECK(std::fabs(pv.root_volume / 1e200 - 1) < 1e-12);
+	double ol[2] = {0, 0}, oh[2] = {1e200, 1e200}; // 1e400 is not a DOUBLE
+	CHECK_THROWS(Paving::Make(ol, oh, 2, 0));
+	double ul[1] = {0}, uh[1] = {1e-300}; // 1e-300 * 2^-127 is subnormal
+	CHECK(Paving::Make(ul, uh, 1, 10).root_volume == 1e-300);
+	CHECK_THROWS(Paving::Make(ul, uh, 1, 127));
 	double zl[1] = {0}, zh[1] = {1.5e308}; // root sum finite, but the box [0.75e308, 1.5e308] would overflow
 	CHECK_THROWS(Paving::Make(zl, zh, 1, 3));
 }

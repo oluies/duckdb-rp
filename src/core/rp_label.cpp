@@ -2,6 +2,7 @@
 #include "rp_core.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 
@@ -61,6 +62,25 @@ static void CheckBox(const double *lo, const double *hi, int d) {
 	}
 }
 
+// The product of the widths, accumulated as mantissa and exponent so that an intermediate product cannot
+// overflow or underflow when the result fits (widths 1e200, 1e200, 1e-200 give 1e200). Every cell volume
+// root * 2^-k, k <= depth, must be a finite normal double, or densities would be infinite or zero.
+static double RootVolume(const double *lo, const double *hi, int d, int depth) {
+	double mant = 1; // in [0.5, 1) after the first step
+	long exponent = 0;
+	for (int i = 0; i < d; i++) {
+		int e_width = 0, e_prod = 0;
+		const double m_width = std::frexp(hi[i] - lo[i], &e_width);
+		mant = std::frexp(mant * m_width, &e_prod);
+		exponent += e_width + e_prod;
+	}
+	// smallest volume root * 2^-depth must be normal; the largest (the root) finite
+	if (exponent > DBL_MAX_EXP || exponent - depth < DBL_MIN_EXP) {
+		throw Error("rp: the root box volume, or its depth-D cell volume, is outside the range of DOUBLE");
+	}
+	return std::ldexp(mant, static_cast<int>(exponent));
+}
+
 Paving Paving::Make(const double *lo, const double *hi, int d, int depth) {
 	if (d < 1) {
 		throw Error("rp: dimension must be at least 1");
@@ -75,10 +95,7 @@ Paving Paving::Make(const double *lo, const double *hi, int d, int depth) {
 	p.lo.assign(lo, lo + d);
 	p.hi.assign(hi, hi + d);
 	p.order = SplitOrder(lo, hi, d, depth);
-	p.root_volume = 1;
-	for (int i = 0; i < d; i++) {
-		p.root_volume *= hi[i] - lo[i];
-	}
+	p.root_volume = RootVolume(lo, hi, d, depth);
 	return p;
 }
 
