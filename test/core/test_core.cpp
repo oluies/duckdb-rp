@@ -127,6 +127,10 @@ static void TestValidation() {
 	CHECK_THROWS(Paving::Make(lo, inf_hi, 1, 3));
 	double big_lo[1] = {-1.7e308}, big_hi[1] = {1.7e308}; // width overflows
 	CHECK_THROWS(Paving::Make(big_lo, big_hi, 1, 3));
+	double hl[1] = {1e308}, hh[1] = {1.5e308}; // root lo + hi overflows
+	CHECK_THROWS(Paving::Make(hl, hh, 1, 3));
+	double zl[1] = {0}, zh[1] = {1.5e308}; // root sum finite, but the box [0.75e308, 1.5e308] would overflow
+	CHECK_THROWS(Paving::Make(zl, zh, 1, 3));
 }
 
 int main() {

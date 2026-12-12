@@ -49,10 +49,13 @@ std::vector<int> SplitOrder(const double *lo, const double *hi, int d, int depth
 	return order;
 }
 
+// Every midpoint is (lo' + hi') / 2 of a sub-box of the root, and |lo' + hi'| <= 2 max(|lo|, |hi|): with 2 lo
+// and 2 hi finite no midpoint overflows (an overflowed mid would silently send every point one way).
 static void CheckBox(const double *lo, const double *hi, int d) {
 	for (int i = 0; i < d; i++) {
-		if (!std::isfinite(lo[i]) || !std::isfinite(hi[i]) || !(lo[i] < hi[i]) || !std::isfinite(hi[i] - lo[i])) {
-			throw Error("rp: root box needs finite lo[i] < hi[i] in every coordinate (coordinate " +
+		if (!std::isfinite(lo[i]) || !std::isfinite(hi[i]) || !(lo[i] < hi[i]) || !std::isfinite(hi[i] - lo[i]) ||
+		    !std::isfinite(2 * lo[i]) || !std::isfinite(2 * hi[i])) {
+			throw Error("rp: root box needs finite lo[i] < hi[i], with |lo[i]|, |hi[i]| <= DBL_MAX / 2 (coordinate " +
 			            std::to_string(i + 1) + ")");
 		}
 	}
