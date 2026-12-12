@@ -1,0 +1,288 @@
+# NOTES: rp (regular paving histograms) for DuckDB
+
+Sources read in full:
+
+- **Reference implementation**: https://gitlab.com/tilowiklund/distributed-histogram-trees
+  (Apache-2.0, Tilo Wiklund; commit `e42af49`, Scala 2.11 / Spark 2.2). File paths below are relative to
+  `src/main/scala/` unless noted.
+- **Paper**: Sainudiin, Tucker, Wiklund, *Scalable Multivariate Histograms*, arXiv:2012.14847v1 (the only
+  version). **The arXiv PDF is truncated**: it stops after 6 pages, mid-sentence ("Thus, we") in the
+  SEB-PQMC paragraph. The SPC definition, smoothing, LOO-CV and Section 3 ("Going distributed") are
+  missing from the PDF, though they are in the LaTeX source (`arxiv.org/e-print/2012.14847`,
+  `SparkDensityTree.tex`, 2164 lines). Line numbers `tex:N` below refer to that file. Text inside
+  `\comment{...}` is macro'd out of the PDF (`\newcommand{\comment}[1]{}`, tex:71) and is marked as such.
+
+## 1. Cell labelling scheme
+
+Reference `NodeLabel.scala`, paper tex Sect. 3 (last part):
+
+- Root = 1, `left(n) = 2n`, `right(n) = 2n + 1` (NodeLabel.scala:28-29). Paper: "an initial 1 followed by
+  the unique path from the root node; left steps are encoded by 0 and right steps are encoded by 1".
+- `depth = lab.bitLength - 1` (NodeLabel.scala:45): the index of the most significant bit.
+- `ancestor(k) = lab >> k` (k levels up); `truncate(toDepth) = ancestor(depth - toDepth)` (NodeLabel.scala:34,46).
+- Left-to-right order of leaves (`isStrictLeftOf`, NodeLabel.scala:88):
+  `a.truncate(b.depth).lab < b.truncate(a.depth).lab`. For our sorted leaf lists we use the equivalent
+  order "label left-aligned to a common depth", which for leaves of one tree (no ancestor pairs) equals
+  that order.
+- Reference uses `BigInt` (unbounded depth). Paper suggests GMP. **We use UHUGEINT** (128 bits): a label
+  at depth D needs D+1 bits, so D <= 127. Larger D is rejected with an error; TODO: BIT/BLOB labels.
+
+## 2. Split-dimension rule
+
+Paper tex:356ff (PDF p. 2): a box is split at the midpoint of its **first widest coordinate**,
+iota = min(argmax_i wid(x_i)).
+
+Reference `SpatialTree.scala`:
+
+- `WidestSplitTree` (the default: `histogram(..., partitioningStrategy = splitAlongWidest)`,
+  SplitEstimator.scala:83) precomputes the axis per depth from the root widths (SpatialTree.scala:61-65):
+
+  ```scala
+  val splits : Stream[Int] = Stream.iterate((0, rootCellM.widths)) {
+    case (_, ws) =>
+      val i = ws.zipWithIndex.maxBy(_._1)._2
+      (i, ws.updated(i, ws(i)/2))
+  }.map(_._1).tail
+  override def axisAt(at : NodeLabel) : Int = splits(at.depth)
+  ```
+
+  Every box at depth k has the same widths, so the axis depends only on depth. Scala 2.11 `maxBy` keeps
+  the **first** maximum (strict `>` comparison), so ties go to the lowest index, the same as the paper's
+  `min argmax`. Paper and reference agree.
+- `UniformSplitTree` (alternative, `splitUniformly`): `axisAt = depth % d` (SpatialTree.scala:98).
+  Not exposed in our API for now. With a cubic root box the two coincide.
+- Midpoint (Rectangle.scala:34): `centre = (high + low) / 2`, computed on the *current* box, whose
+  bounds come from repeated halving. We reproduce this arithmetic exactly (iterating lo/hi per level),
+  not via `lo + k*(hi-lo)/2^j`, so the labels match bit for bit.
+- Volume (SpatialTree.scala:57): `volumeAt(lab) = rootVolume / 2^depth`.
+
+### 2.1 Boundary convention: repo and paper DISAGREE (open question)
+
+- **Reference**: `descendBoxPrime` (SpatialTree.scala:81) and the distributed split
+  (SplitEstimator.scala:57) send `x(along) <= centre` LEFT, `x > centre` RIGHT. The root box is closed:
+  `contains` tests `h >= c && c >= l` (Rectangle.scala:58). A point on the midpoint goes left; a point
+  at `hi` goes right; a point at `lo` goes left.
+- **Paper** (tex ~390, PDF p. 2): "this bisection gives the left child box a half-open interval
+  [x_iota, mid(x_iota)) on coordinate iota so that the intersection of the left and right child boxes is
+  empty". A point on the midpoint goes **right**.
+
+Asked the user which to follow (see "Decisions" below).
+
+## 3. Priority functions (SEB and SPC)
+
+The reference has **no functions named SEB or SPC**. Splitting takes a caller-supplied
+`SplitLimits = (Volume, Count) => (Int, Volume, Count) => Boolean` (SplitEstimator.scala:17), and
+coarsening takes a caller-supplied `PriorityFunction[H] = (NodeLabel, Count, Volume) => H`
+(Histogram.scala:27). The concrete rules appear only in examples and tests. The named formulas come
+from the paper.
+
+| | Paper (verbatim) | Reference (verbatim) |
+|---|---|---|
+| SEB priority | `psi(rho v) = #x_{rho v}` (tex ~1290) | `def countPriority(lab, c, v) : Count = c` (examples.scala) ; `prioC(...) = c` (test:687) |
+| SEB stop | `psi_bar = #_bar` (max points per leaf) | `def countLim(...)(depth, volume, count) = count > 10` (examples.scala); `limsC = count > 10` (test:44) |
+| SPC priority | `psi(rho v) = Xi(rho v) = (1 - #x_{rho v}/n) vol(rho v)` (tex:1367) | `def prio(lab, c, v) : Double = (1 - (1.0*c)/h.totalCount)*v` (test:431 and others) |
+| SPC stop | `Xi_bar` (tex:1369), "core" path uses `Xi_bar = 0.0` (tex:1412) | `def lims(totalVolume, totalCount)(depth, volume, count) = count > dfnum/2 \|\| (1 - count/totalCount)*volume > 0.001*totalVolume` (test:41) |
+
+Discrepancies and reference defects:
+
+1. **Integer division in the reference split limits.** In `lims` (test:41, examples `supportCarveLim`,
+   `testRun`) `count` and `totalCount` are `Long`, so `count/totalCount` is integer division: 0 unless
+   `count == totalCount`. The SPC split rule as written is effectively `volume > 0.001 * totalVolume`
+   (or `count > n/2`). The coarsening priorities in the tests use `1.0*c` and are correct. **We implement
+   the paper's formula with real division.**
+2. **Extra `count > n/2 ||` disjunct** in the reference SPC split limit. It is not in the paper. We follow
+   the paper: split iff `Xi > Xi_bar`.
+3. **Normalisation.** The reference compares SPC with `0.001 * totalVolume` (a fraction of the root
+   volume). The paper's `Xi` is in absolute volume units. Open question (threshold type and units).
+4. `examples.scala` has `supportCarvePriority(lab, c, v) = (1 - c)*v` with the comment "factor out
+   totalCount and totalVolume". That is not an order-preserving rescaling of `(1 - c/n) v`. It is an
+   example bug, and we do not reproduce it.
+5. Volumes: the reference volume is `rootVolume / 2^depth`, the same as ours.
+
+## 4. Stopping rule
+
+- Paper Algorithm 1 (`PQMC(s, psi, psi_bar, m_bar)`, tex:1212): while splittable leaves exist, and
+  `|L(s)| < m_bar`, and `max psi > psi_bar`, split the argmax (uniform random among ties). A leaf is
+  *splittable* "if it contains data and the child nodes from the split can be represented in the
+  computer".
+- Paper Section 3 (tex "Going distributed", Algorithms 3/5/6): splitting **all** cells with
+  `psi > psi_bar` simultaneously until none remains gives the **same** final tree `s(T)` as the sequential
+  PQMC, in the case without `m_bar` (proof sketch in tex: "any cell split to get S will sooner or later
+  have to be split when constructing S', and vice versa"). The sequential path is then recovered by
+  backtracking (Section 5 below).
+- Reference `splitAndCountFrom` (SplitEstimator.scala:26-62) is exactly that: each round runs `countByKey`
+  over (cell, point), splits every cell whose limit holds, and keeps the rest as final leaves. It stops
+  when no cell is splittable, or when an optional `StopRule` fires (`boundLeaves(bound)`: number of
+  *finished* leaves >= bound, checked once per round, so it is approximate). **Only non-empty cells
+  exist** (countByKey), so the result is a sparse leaf set; the density is 0 elsewhere.
+- There is no depth limit in the reference. With duplicated points and the SEB rule it would never stop
+  (or stop only when floating point degenerates).
+
+**Our single-pass version.** Every point is mapped once to its depth-D leaf label. The (label_D, count)
+table is a sufficient statistic: the count of any cell at depth k <= D is the sum over its depth-D
+descendants, and its volume is `rootVolume * 2^-k`. The threshold tree is built top-down: split a
+non-empty cell iff `depth < D` and `psi(count, volume) > threshold`. This is the reference's fixed point,
+with D playing the paper's "children can be represented" role. `m_bar` is not part of the distributed
+algorithm. The coarsening path below gives every leaf count anyway.
+
+## 5. Merge / coarsening (backtracking)
+
+Paper Algorithm 2 (tex "Backtracking from an intermediate SRP"): "To get the final path one merges in
+order of *least* priority of the parent". Priority is computed from the parent's count (the sum of its
+children) and volume.
+
+Reference `Histogram.backtrackWithNodes` (Histogram.scala:85-118):
+
+- Start: all *cherries* of the current leaf set, `counts.cherries(_+_)`, each with
+  `prio(parentLabel, childCountSum, volumeAt(parent))`.
+- A **cherry** (Truncation.scala:126-157, `cherryAtIdx` :94-115) is a parent p such that either both
+  children are leaves, or one child is a leaf and the other child's subtree holds **no** leaves (it was
+  empty, because empty cells are not stored). So a lone non-empty leaf whose sibling is empty is also
+  mergeable. Merging it replaces the leaf by its parent with the same count and double the volume, and
+  the leaf count does not change.
+- The queue is `PriorityQueue(start)(ord.reverse.on(_._1))`: a max-heap on the reversed order, so the
+  **minimum** priority is dequeued first. Ties are left to heap order in the reference. The tests use
+  `(priority, lab.lab)` tuples for determinism (test:766). **We break ties by (priority, label)
+  ascending**: the smallest label is merged first, as with that tuple order.
+- After a merge at p, `mergeSubtreeCheckCherry` checks whether p's parent is now a cherry and, if so,
+  pushes it.
+- The path ends at the root (test:493 `last.counts.truncation.leaves === Vector(rootLabel)`), and every
+  internal ancestor of the start leaves is merged exactly once (test "traverse all ancestors").
+- The number of non-empty leaves along the path is non-increasing. It drops by 1 on a two-leaf cherry
+  and stays the same on a lone-leaf cherry.
+- `backtrackTo(prio, hparent)` coarsens only down to a given ancestor tree. It is used for the
+  SPC-then-SEB "tributary" scheme of the paper (Section 7 below).
+
+## 6. Model selection
+
+### 6.1 Penalised likelihood
+
+Paper (tex ~1650):
+`f_{n,tau} := argmax_s log L(f_n) - m(s)/tau`, where `m(s) = |L(s)|` is the number of leaves.
+
+Reference (Histogram.scala:78-83):
+
+```scala
+def logLik() : Double = counts.toIterable.map {
+  case (lab : NodeLabel, c : Count) => c*log(c/(totalCount * tree.volumeAt(lab)))
+}.sum
+
+def logPenalisedLik(taurec : Double) : Double =
+  log(exp(taurec) - 1) - counts.toIterable.size*taurec + logLik()
+```
+
+`taurec = 1/tau`. The constant `log(e^{1/tau} - 1)` comes from the normalised Catalan-style prior
+(commented-out tex:1620, `(e^{1/tau} - 1) e^{-(k+1)/tau}`). It does not change the argmax for a fixed
+tau. Discrepancies:
+
+- **m**: the paper uses all leaves `|L(s)|`. The reference uses `counts.size`, which is **non-empty
+  leaves only**, because empty cells are never stored. Open question.
+- `examples.scala` initialises `maxLik = supportCarvedH.logPenalisedLik(temp)` but compares with
+  `h.logPenalisedLik(1/temp)` in the loop. That is an inconsistency in the example, and we do not
+  reproduce it.
+- tau has to come from somewhere. The requested SQL API has no tau parameter. Open question.
+
+### 6.2 Leave-one-out CV
+
+Paper (tex ~1686): Stone's score `J(tau) = int f^2 - (2/n) sum_i f^{(-i)}(x_i)`. The simplification is in
+a `\comment{}` (tex:1697): the second term is `-2/(n-1) sum_{non-empty leaves} (#x - 1) f(rho v)`.
+
+Reference (Histogram.scala:14-25):
+
+```scala
+def looL2ErrorApproxFromCells(totali : Count, cells : Iterable[(Volume, Count)]) : Double = {
+  val total = 1.0 * totali
+  cells.map {
+    case (v : Volume, ci : Count) =>
+      val c = 1.0*ci
+      val dtotsq = (c/total)*(c/total)/v
+      val douts = c*(c-1)/(v*(total - 1)*total)
+      dtotsq - 2*douts
+  }.sum
+}
+```
+
+Paper and reference agree: with `f = c/(n v)`, `int f^2 = sum c^2/(n^2 v)` and
+`2/(n-1) sum (c-1) c/(n v) = 2 sum c(c-1)/(n(n-1) v)`. The reference notes "WARNING: Approx. because it
+does not merge cells where removing one point puts it below the splitting criterion": the partition is
+held fixed when a point is left out.
+
+Selection in the reference example (examples.scala): walk the backtrack path, take the state with the
+highest penalised likelihood (SPC path), then refine with SEB and walk that path taking the **minimum
+LOO** state. The paper instead minimises `J(tau)` over tau, with an adaptive grid over
+`[tau_lo, tau_hi]` (in a `\comment{}`). For `rp_select(method := 'loocv')` we take the reference's
+form, the minimum-LOO state along the coarsening path.
+
+## 7. Not implemented (yet)
+
+- Joint SPC/SEB exploration (paper Sect. 2.2 "Joint exploration", reference `backtrackTo` and the
+  "tributary" example): an SPC path is cut at a state, and SEB is run from there. Our API has one
+  priority per histogram.
+- `UniformSplitTree`.
+- Randomised tie-breaking (paper). Ours is deterministic, as in the reference tests.
+
+## 8. Reference defects found (not reproduced)
+
+- `WidestSplitTree.cellAt` (SpatialTree.scala:70) zips `at.lefts` with `splits`. `lefts` runs from bit 0
+  (the **deepest** step) upward and includes the leading 1 bit, and `l == true` (a right step) takes
+  `lower`. The path order and the polarity are both inverted. It is unused by estimation: the split
+  loop uses `cellAtCached`/`unfoldTree` with `axisAt(lab.parent)`, which is correct. The reference tests
+  call `cellAt` only on `UniformSplitTree`.
+- Integer division in split limits and the `(1 - c)*v` example priority (Section 3).
+- `logPenalisedLik(temp)` vs `(1/temp)` in examples.scala (Section 6.1).
+
+## 9. Extension API path for DuckDB 2.0.1
+
+Template: `duckdb/extension-template` `main` @ `17f0d30` ("Bump to v2.0.1"; the only branches are
+`main` and `v1.4-andium`). It pins `duckdb` @ `8d78114` (`git describe`: **v2.0.1**) and
+`extension-ci-tools` @ `43dae9e`. CI is `MainDistributionPipeline.yml` →
+`_extension_distribution.yml@v2.0-cyanoptera`. C++17. Entry point:
+`DUCKDB_CPP_EXTENSION_ENTRY(rp, loader)` with `ExtensionLoader::RegisterFunction`.
+
+Verified in the 2.0.1 headers (not from memory):
+
+- `duckdb.h` has aggregate functions (`duckdb_create_aggregate_function`, state size/init/update/
+  combine/finalize/destructor), table functions with **named** parameters
+  (`duckdb_table_function_add_named_parameter`), `DUCKDB_TYPE_UHUGEINT`, BLOB, and LIST/STRUCT vectors.
+- `duckdb_scalar_function_add_parameter` and `duckdb_aggregate_function_add_parameter` take a type
+  only. There are **no parameter names or default values** for scalars or aggregates in the C API.
+- The 2.0 C++ API has Python-style signatures (`FunctionSignature::AddParameter(name, type,
+  default_value, kind)` in `function/function.hpp`, with `FunctionParameterKind` POSITIONAL_ONLY /
+  STANDARD / KEYWORD_ONLY ...). So `rp_histogram(..., priority := 'seb')` can be a real named
+  parameter with a default, but only through the C++ API.
+
+**Choice: the C++ template build (C++ entry point), with C-API registrations where they suffice.** This is
+the same as duck-emeans after its "Moving to the C++ API" stages. The stable C API's main advantage, one
+binary for many DuckDB versions, is small for a 2.0-only target. The C API also cannot provide:
+named/defaulted aggregate parameters, aggregate bind (to validate D <= 127 and the priority name once),
+`ClientContext::IsInterrupted`, the buffer manager, or running a query from a table function
+(`rp_histogram_stream`). Each C++-API function is listed with its reason in Section 10.
+
+## 10. Structure (after duck-emeans, MIT, (c) Örjan Lundberg)
+
+duck-emeans is MIT, which is compatible with Apache-2.0. We reuse its *structure* (layering, Make
+targets, the CRAP gate) and none of its numerics. Deviations are recorded here as they are made.
+
+- `src/core/`: C++17 without DuckDB headers. Labels, split rule, priorities, tree build, coarsening,
+  serialisation. Unit-tested and benchmarked standalone (`make test_core`).
+  *Deviation:* emeans' core is C11; ours is C++17 (still no DuckDB headers). The algorithm needs
+  128-bit integers (`unsigned __int128`), hash maps and priority queues, and the C++ standard library
+  provides the latter two with no external dependency.
+- `src/functions/`: C-API bindings (through `duckdb.h` inside the host, as emeans does).
+- `src/cpp/`: C++-API bindings, each listed with its reason.
+- (to be filled in per milestone)
+
+## Decisions (confirmed by the user, 2026-12-12)
+
+1. **Midpoint: the reference convention.** `x[axis] <= centre` goes left, `>` goes right. The root box is
+   closed `[lo, hi]`, so points with any coordinate outside it get label NULL. A point at `hi` lands in the
+   right-most cell.
+2. **threshold is DOUBLE.** SEB splits iff `count > threshold` (default 10, the reference's `countLim`).
+   SPC splits iff `(1 - count/n) * vol / root_vol > threshold` (default 0.001, the reference's test
+   `lims`), with real division. The SPC priority is reported normalised by the root volume.
+3. **Penalty uses the reference's m (non-empty leaves).** `penalty = m / tau`, with a named
+   `tau DOUBLE := 1.0` on `rp_coarsening_path` and `rp_select`. `loglik = sum c log(c / (n vol))`.
+4. **The STRUCT carries the cells.** `rp_histogram` returns
+   `STRUCT(d, D, lo, hi, priority, threshold, n, cells STRUCT(label, count)[], leaves STRUCT(label, depth,
+   count, volume, density)[])`. The tree functions take that STRUCT. The BLOB (`rp_to_blob`/`rp_from_blob`/
+   `rp_merge_states`) stores the cells and leaves, so it round-trips exactly and merges exactly.
