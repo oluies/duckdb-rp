@@ -13,6 +13,7 @@
 // committed tables, not the caller's temporary tables or uncommitted changes.
 #include "duckdb.h"
 #include "duckdb.hpp"
+#include "duckdb/common/enums/query_result_state.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
@@ -126,6 +127,30 @@ void AddChunk(DataChunk &chunk, vector<rp::Cell> &cells, uint64_t &skipped) {
 	}
 }
 
+//! Runs the query to completion task by task, so that an interrupt of the caller's query stops it: the counting
+//! connection is independent (DuckDB 2.0.1 has no caller-linked connections), so it is interrupted explicitly.
+void Drive(ClientContext &caller, Connection &con, QueryResult &result) {
+	result.Materialize();
+	for (;;) {
+		if (caller.IsInterrupted()) {
+			con.Interrupt();
+			throw InterruptException();
+		}
+		switch (result.ExecuteTask()) {
+		case QueryResultState::FINISHED:
+		case QueryResultState::EXECUTION_ERROR:
+		case QueryResultState::READY: // nothing left to run on this thread before the rows are fetched
+			return;
+		case QueryResultState::BLOCKED:
+		case QueryResultState::NO_TASKS_AVAILABLE:
+			result.WaitForTask();
+			break;
+		default:
+			break;
+		}
+	}
+}
+
 //! Runs the counting query on its own connection; the result arrives sorted by label.
 rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
 	Connection con(*context.db);
@@ -136,6 +161,7 @@ rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
 	}
 	vector<Value> values {bind.lo, bind.hi, Value::INTEGER(bind.paving.depth)};
 	auto result = prepared->Execute(values);
+	Drive(context, con, *result);
 	vector<rp::Cell> cells;
 	uint64_t skipped = 0;
 	for (auto chunk = result->Fetch(); chunk && chunk->size() > 0; chunk = result->Fetch()) {

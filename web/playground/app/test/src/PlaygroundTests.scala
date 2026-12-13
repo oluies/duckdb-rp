@@ -1,0 +1,69 @@
+package rpplay
+
+import utest.*
+
+/** The playground's pure parts. Expected labels come from the extension's SQL tests (test/sql/rp_cell.test). */
+object PlaygroundTests extends TestSuite:
+  private val Lo2 = Vector(0.0, 0.0)
+  private val Hi2 = Vector(2.0, 1.0)
+
+  val tests = Tests {
+    test("split order: first widest, ties to the lowest index") {
+      // widths (2, 1): axis 0 (-> 1, 1), tie -> 0 (-> .5, 1), axis 1 (-> .5, .5), tie -> 0
+      assert(Geometry.splitOrder(Lo2, Hi2, 4) == Vector(0, 0, 1, 0))
+      assert(Geometry.splitOrder(Vector(0.0, 0.0, 0.0), Vector(1.0, 1.0, 1.0), 5) == Vector(0, 1, 2, 0, 1))
+    }
+
+    test("cellOf reproduces rp_cell, the midpoint going right") {
+      def cell(x: Double*) = Geometry.cellOf(x.toVector, Lo2, Hi2, 3)
+      assert(cell(1, 0.5) == Some(BigInt(13)))
+      assert(cell(0.3, 0.9) == Some(BigInt(9)))
+      assert(cell(2, 1) == Some(BigInt(15)))
+      assert(cell(0, 0) == Some(BigInt(8)))
+      assert(cell(2.1, 0).isEmpty)
+      val unit = (x: Double, d: Int) => Geometry.cellOf(Vector(x), Vector(0.0), Vector(1.0), d)
+      assert(unit(0.5, 1) == Some(BigInt(3)) && unit(0.25, 2) == Some(BigInt(5)) && unit(0.5, 2) == Some(BigInt(6)))
+    }
+
+    test("the rectangle of label 13 in [0,2] x [0,1] at depth 3") {
+      // (1, 0.5) -> 13 = 0b1101: right on x (x >= 1), left on x (< 1.5), right on y (>= .5)
+      val r = Geometry.rect(BigInt(13), Lo2, Hi2)
+      assert(r == Rect(1.0, 1.5, 0.5, 1.0))
+      assert(Geometry.rect(BigInt(1), Lo2, Hi2) == Rect(0, 2, 0, 1))
+    }
+
+    test("every point lies in the rectangle of its own cell") {
+      val pts = for i <- 0 until 200 yield Vector((i * 37 % 200) / 100.0, (i * 53 % 100) / 100.0)
+      for x <- pts; d <- Seq(1, 5, 12) do
+        val r = Geometry.rect(Geometry.cellOf(x, Lo2, Hi2, d).get, Lo2, Hi2)
+        assert(x(0) >= r.x0 && x(0) <= r.x1 && x(1) >= r.y0 && x(1) <= r.y1)
+        assert(math.abs(r.width * r.height - 2.0 / (1 << d)) < 1e-12)
+    }
+
+    test("colour scale") {
+      assert(Colour.ramp(0) == "rgb(68, 1, 84)" && Colour.ramp(1) == "rgb(253, 231, 37)")
+      assert(Colour.ramp(-3) == Colour.ramp(0) && Colour.ramp(Double.NaN) == Colour.ramp(0))
+      assert(Colour.position(10, 1, 100) == 0.5)
+      assert(Colour.position(5, 5, 5) == 0.0)
+    }
+
+    test("SQL uses rp's named parameters and the unit square") {
+      val s = Settings(Datasets.mixture, 1000, 20, "spc", 0.001, "penalised", 2.5)
+      assert(Sql.histogram(s).contains("rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 20, priority := 'spc', threshold := 0.001)"))
+      assert(Sql.shown(s).contains("rp_select(h, method := 'penalised', tau := 2.5)"))
+      assert(Sql.shown(s.copy(method = "none")) == "CREATE OR REPLACE TABLE shown AS SELECT h FROM hist")
+      assert(Sql.path(s).contains("rp_coarsening_path((SELECT h FROM hist), tau := 2.5)"))
+      assert(Sql.histogram(s.copy(priority = "seb", threshold = 10)).contains("threshold := 10.0"))
+      assert(Sql.points(s).contains("FROM range(1000) r(i)"))
+      assert(Sql.script(s).split(";\n").length == 5)
+    }
+
+    test("chart geometry") {
+      val ps = Seq(PathPoint(1, -1, 0), PathPoint(10, -2, 5), PathPoint(100, Double.NaN, 3))
+      val loocv = Chart.polyline(ps, _.loocv, 400, 200).split(" ")
+      assert(loocv.length == 2) // the NaN point is left out
+      assert(loocv(0) == f"${Chart.Margin}%.1f,${Chart.Margin}%.1f") // n = 1 at the left; -1, the largest, at the top
+      assert(Chart.xOf(10, 1, 100, 400) == 200.0)
+      assert(Chart.yOf(5, 0, 5, 200) == Chart.Margin)
+    }
+  }

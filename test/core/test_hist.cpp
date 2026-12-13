@@ -228,6 +228,24 @@ void TestMergeHistograms() {
 	CHECK_THROWS(rp::MergeHistograms(all, spc));
 }
 
+void TestHugeVolume() {
+	// a root box of volume 4e307 and 8 points: density (8/8) / 4e307 = 2.5e-308, not 0 from n * volume = inf
+	double lo = 0, hi = 4e307;
+	auto h = rp::MakeHistogram(Paving::Make(&lo, &hi, 1, 1), P(Priority::SEB, 100), {Cell {Label {0, 2}, 8}}, 0);
+	CHECK(h.leaves.size() == 1 && h.Density(h.leaves[0]) > 2.49e-308 && h.Density(h.leaves[0]) < 2.51e-308);
+	// [0, 1e307], 50 + 50 points in the two halves: finite loglik and LOO all along the path
+	double hi2 = 1e307;
+	auto h2 = rp::MakeHistogram(Paving::Make(&lo, &hi2, 1, 1), P(Priority::SEB, 10),
+	                            {Cell {Label {0, 2}, 50}, Cell {Label {0, 3}, 50}}, 0);
+	auto path = rp::CoarseningPath(h2, 1.0);
+	CHECK(path.size() == 2);
+	for (const auto &s : path) {
+		CHECK(std::isfinite(s.loglik) && std::isfinite(s.loocv));
+	}
+	// root: 100 ln(1 / 1e307); halves: 2 * 50 ln(0.5 / 5e306): equal
+	CHECK(std::fabs(path[1].loglik - 100 * std::log(1e-307)) < 1e-9 * std::fabs(path[1].loglik));
+}
+
 void TestMergeOrder() {
 	// counts merged in any split and order give the same sorted cells
 	std::mt19937_64 rng(7);
@@ -316,6 +334,21 @@ void TestCorruption() {
 	leaves = h.leaves;
 	leaves.pop_back();
 	CHECK_THROWS(rp::CheckLeaves(h.cells, leaves, 3));
+	// overlapping leaves whose counts still add up: leaf 2 then the root, over cells 2 and 3 (D = 1)
+	std::vector<Cell> two {Cell {Label {0, 2}, 1}, Cell {Label {0, 3}, 1}};
+	CHECK_THROWS(rp::CheckLeaves(two, {Leaf {Label {0, 2}, 1}, Leaf {Label::Root(), 1}}, 1));
+	rp::CheckLeaves(two, {Leaf {Label {0, 2}, 1}, Leaf {Label {0, 3}, 1}}, 1); // siblings are fine
+	// counts that wrap around 64 bits are rejected, in validation and in merging
+	rp::Histogram wrap;
+	double lo1 = 0, hi1 = 1;
+	wrap.paving = Paving::Make(&lo1, &hi1, 1, 1);
+	wrap.cells = {Cell {Label {0, 2}, UINT64_MAX}, Cell {Label {0, 3}, 2}};
+	wrap.leaves = {Leaf {Label {0, 2}, UINT64_MAX}, Leaf {Label {0, 3}, 2}};
+	wrap.n = 1;
+	CHECK_THROWS(rp::Validate(wrap));
+	auto big = rp::MakeHistogram(Paving::Make(&lo1, &hi1, 1, 0), P(Priority::SEB, 1),
+	                             {Cell {Label::Root(), uint64_t(1) << 63}}, 0);
+	CHECK_THROWS(rp::MergeHistograms(big, big));
 }
 
 } // namespace
@@ -327,6 +360,7 @@ void RunHistTests() {
 	TestCoarsenHand();
 	TestCoarsenRandom();
 	TestMergeHistograms();
+	TestHugeVolume();
 	TestMergeOrder();
 	TestFormat();
 	TestCorruption();

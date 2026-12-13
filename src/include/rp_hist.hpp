@@ -78,7 +78,7 @@ struct Histogram {
 		return paving.VolumeAt(l.Depth());
 	}
 	double Density(const Leaf &l) const {
-		return double(l.count) / (double(n) * Volume(l));
+		return (double(l.count) / double(n)) / Volume(l); // no n * volume: it can overflow
 	}
 };
 

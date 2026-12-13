@@ -1,0 +1,15 @@
+/* rp docs: a little colour on the default Docusaurus theme. */
+:root {
+  --ifm-color-primary: #2f6f9f;
+  --ifm-color-primary-dark: #2a6490;
+  --ifm-color-primary-darker: #285e88;
+  --ifm-color-primary-darkest: #214d70;
+  --ifm-color-primary-light: #347aae;
+  --ifm-color-primary-lighter: #3780b6;
+  --ifm-color-primary-lightest: #4a90c4;
+  --ifm-code-font-size: 95%;
+}
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+}

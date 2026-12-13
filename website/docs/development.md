@@ -1,0 +1,21 @@
+---
+title: Development
+sidebar_position: 6
+---
+
+# Development
+
+| Command | What it does |
+|---|---|
+| `GEN=ninja make release` | DuckDB v2.0.1 and `build/release/extension/rp/rp.duckdb_extension` |
+| `make test` | SQL logic tests (`test/sql`) |
+| `make test_core` | the core (`src/core`, no DuckDB) under AddressSanitizer and UndefinedBehaviorSanitizer |
+| `make test_threads` | the core on 8 threads under ThreadSanitizer |
+| `make test_interrupt` | `rp_histogram`, `rp_select`, `rp_histogram_stream` stop on `con.interrupt()` |
+| `make crap` | CRAP < 10 for every C++ function, complexity from lizard times coverage from clang |
+| `make compare_reference` | rp against the SparksInTheDark reference (Spark), exact |
+| `make notebook` | runs the marimo notebook against the build and exports HTML |
+
+Layers: `src/core` is the algorithm, C++17 without DuckDB headers. `src/functions` registers on DuckDB's stable
+C API. `src/cpp` holds the C++ entry point and the functions that need the C++ API (named parameters, aggregate
+bind, interrupts, running a query, table macros). `NOTES.md` gives the reason for each.

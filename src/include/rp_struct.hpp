@@ -36,3 +36,6 @@ duckdb_logical_type rp_leaf_list_type();
 
 //! Writes h's leaves (with derived depth, volume, density) as the list at `row` of a leaf list vector.
 void rp_write_leaf_list(duckdb_vector list, idx_t row, const rp::Histogram &h);
+
+//! Whether the header fields (dim, max_depth, priority, threshold, n, n_skipped) at `row` equal h's: a cheap check.
+bool rp_histogram_header_equals(duckdb_vector in, idx_t row, const rp::Histogram &h);

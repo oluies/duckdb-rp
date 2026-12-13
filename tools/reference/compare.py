@@ -56,17 +56,20 @@ def points_sql(n: int) -> str:
         WHERE list_min(x) >= 0 AND list_max(x) <= 1 LIMIT {n}"""
 
 
-def close(a: float, b: float) -> bool:
-    return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12)
+def close(a: float, b: float, scale: float = 1.0) -> bool:
+    """Equal to 1e-9 relative, or within 1e-12 of `scale`: a score that cancels to 0 along the path (the
+    log-likelihood of an even split) is a sum of terms of size `scale`, exact only up to their rounding."""
+    return math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-12 * scale)
 
 
 def compare_paths(ours: list[Step], ref: list[Step]) -> list[str]:
     if len(ours) != len(ref):
         return [f"path length {len(ours)} vs reference {len(ref)}"]
+    scale = max(abs(s.loglik) for s in ref)
     return [
         f"step {k}: {o} vs reference {r}"
         for k, (o, r) in enumerate(zip(ours, ref, strict=True))
-        if o.n_leaves != r.n_leaves or not close(o.loglik, r.loglik) or not close(o.loocv, r.loocv)
+        if o.n_leaves != r.n_leaves or not close(o.loglik, r.loglik, scale) or not close(o.loocv, r.loocv)
     ]
 
 

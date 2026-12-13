@@ -1,5 +1,8 @@
 #
-# This workflow calls the main distribution pipeline from DuckDB to build, test and (optionally) release the extension
+# This workflow calls the main distribution pipeline from DuckDB to build, test and (optionally) release the extension:
+# for DuckDB v2.0.1 (the duckdb submodule) and for v2.0.0. A C++ extension loads only into the DuckDB release it was
+# built for; the v2.0.0 build's wasm_eh artifact feeds the playground (pages.yml), whose DuckDB-WASM
+# (1.33.1-dev114.0) is the v2.0.0 build.
 #
 name: Main Extension Distribution Pipeline
 on:
@@ -17,6 +20,14 @@ jobs:
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
     with:
       duckdb_version: v2.0.1
+      ci_tools_version: v2.0-cyanoptera
+      extension_name: rp
+
+  duckdb-build-v2-0-0:
+    name: Build extension binaries for DuckDB v2.0.0
+    uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
+    with:
+      duckdb_version: v2.0.0
       ci_tools_version: v2.0-cyanoptera
       extension_name: rp
 

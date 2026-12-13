@@ -11,6 +11,7 @@
 #include "rp_functions.h"
 #include "rp_struct.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,8 +23,8 @@ struct LocalState {
 	std::unique_ptr<rp::Histogram> h;
 	std::unique_ptr<rp::LeafIndex> index;
 	std::vector<double> work;
-	//! The list entries of the row it was last matched on, within the current chunk.
-	duckdb_list_entry cells {0, 0}, leaves {0, 0};
+	//! The list entries (lo, hi, cells, leaves) of the row it was last matched on, within the current chunk.
+	duckdb_list_entry entries[4] {};
 	bool matched_in_chunk = false;
 
 	void NewChunk() {
@@ -31,17 +32,20 @@ struct LocalState {
 	}
 	//! The histogram at `row`, parsed only when it differs from the cached one.
 	const rp::Histogram &Get(duckdb_vector hv, idx_t row) {
-		const auto cells_e = Entry(hv, 8, row), leaves_e = Entry(hv, 9, row);
-		if (matched_in_chunk && Same(cells_e, cells) && Same(leaves_e, leaves)) {
-			return *h; // same data as the previous row (a flattened constant)
+		static const idx_t kLists[4] = {2, 3, 8, 9}; // lo, hi, cells, leaves
+		duckdb_list_entry now[4];
+		bool same = matched_in_chunk;
+		for (idx_t f = 0; f < 4; f++) {
+			now[f] = Entry(hv, kLists[f], row);
+			same = same && Same(now[f], entries[f]);
 		}
-		if (!h || !rp_histogram_row_equals(hv, row, *h)) {
+		// the same list data as the previous row, and the same header: the same histogram (a flattened constant)
+		if (!(same && rp_histogram_header_equals(hv, row, *h)) && (!h || !rp_histogram_row_equals(hv, row, *h))) {
 			index.reset();
 			h.reset(new rp::Histogram(rp_read_histogram(hv, row)));
 			index.reset(new rp::LeafIndex(*h));
 		}
-		cells = cells_e;
-		leaves = leaves_e;
+		std::copy(now, now + 4, entries);
 		matched_in_chunk = true;
 		return *h;
 	}

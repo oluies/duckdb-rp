@@ -24,8 +24,9 @@ for n in 1e6 1e7 1e8; do
 done
 DEFAULT+=(1e7:2:40:uniform:agg 1e7:10:60:uniform:agg)
 
-# u(i, j): a uniform in (0, 1) from hash(i, j)
-u() { echo "((hash($1, $2) % 2147483629) + 1) / 2147483630.0"; }
+# u(i, j): a uniform in (0, 1) from hash(i * 256 + j). (Not hash(i, j): its coordinates are correlated, r = 0.06,
+# which puts 10-dimensional "uniform" points on a thinner set and undercounts the distinct cells.)
+u() { echo "((hash($1 * 256 + $2) % 2147483629) + 1) / 2147483630.0"; }
 
 # the point expression for dimension d
 point() {

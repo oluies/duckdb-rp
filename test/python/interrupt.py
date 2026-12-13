@@ -8,6 +8,7 @@ tree build, the coarsening, the stream's fetch) rather than after the query fini
 Usage: uv run --python 3.15 --with duckdb==2.0.1 python -I test/python/interrupt.py EXTENSION
 """
 
+import os
 import sys
 import threading
 import time
@@ -76,8 +77,9 @@ def timed(con: duckdb.DuckDBPyConnection, query: str) -> float:
     return time.monotonic() - start
 
 
-def interrupted(con: duckdb.DuckDBPyConnection, query: str, delay: float) -> tuple[str, float]:
-    """Runs query, interrupts it after delay; returns (outcome, seconds from interrupt to return)."""
+def interrupted(con: duckdb.DuckDBPyConnection, query: str, delay: float, timeout: float) -> tuple[str, float]:
+    """Runs query, interrupts it after delay; returns (outcome, seconds from the interrupt to its return), giving up
+    after `timeout` seconds."""
     outcome: list[str] = []
 
     def run() -> None:
@@ -89,13 +91,14 @@ def interrupted(con: duckdb.DuckDBPyConnection, query: str, delay: float) -> tup
         except duckdb.Error as e:
             outcome.append(f"error: {e}")
 
-    worker = threading.Thread(target=run)
+    worker = threading.Thread(target=run, daemon=True)  # daemon: a query that ignores the interrupt cannot hang us
     worker.start()
     time.sleep(delay)
     stop = time.monotonic()
     con.interrupt()
-    worker.join()
-    return outcome[0], time.monotonic() - stop
+    worker.join(timeout)
+    took = time.monotonic() - stop
+    return (outcome[0] if outcome else "still running"), took
 
 
 def check(extension: str, case: Case) -> str | None:
@@ -105,7 +108,7 @@ def check(extension: str, case: Case) -> str | None:
     baseline = timed(con, case.query)
     if baseline < 3 * case.delay:
         return f"too fast to interrupt reliably ({baseline:.2f} s < {3 * case.delay:.2f} s)"
-    outcome, took = interrupted(con, case.query, case.delay)
+    outcome, took = interrupted(con, case.query, case.delay, 2 * case.limit)
     print(f"  {case.name}: uninterrupted {baseline:.2f} s; {outcome} {took:.2f} s after the interrupt", flush=True)
     match outcome:
         case "interrupted" if took <= case.limit:
@@ -120,9 +123,9 @@ def main(extension: str) -> int:
     failures = {case.name: why for case in CASES if (why := check(extension, case)) is not None}
     for name, why in failures.items():
         print(f"FAIL {name}: {why}")
-    print(f"test_interrupt: {len(CASES) - len(failures)}/{len(CASES)} passed")
+    print(f"test_interrupt: {len(CASES) - len(failures)}/{len(CASES)} passed", flush=True)
     return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    os._exit(main(sys.argv[1]))  # _exit: do not wait for a worker stuck in a query that ignored the interrupt

@@ -34,10 +34,12 @@ struct Terms {
 };
 
 Terms LeafTerms(uint64_t count, double volume, uint64_t n) {
+	// written so that no intermediate overflows for huge volumes (no n * volume, no c * c * ...)
 	const double c = double(count), total = double(n);
-	const double loglik = c * std::log(c / (total * volume));
-	const double dtotsq = (c / total) * (c / total) / volume;
-	const double douts = c * (c - 1) / (volume * (total - 1) * total);
+	const double loglik = c * (std::log(c) - std::log(total) - std::log(volume));
+	const double share = c / total;
+	const double dtotsq = share * share / volume;
+	const double douts = share * ((c - 1) / (total - 1)) / volume;
 	return Terms {loglik, dtotsq - 2 * douts};
 }
 

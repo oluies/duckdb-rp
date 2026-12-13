@@ -410,7 +410,7 @@ D = 16, SEB limit 10:
 | | reference | rp | result |
 |---|---|---|---|
 | leaves | `quickToLabeled` + `mergeLeavesHistogram` | `rp_histogram(..., threshold := 10)` | 452 leaves, labels and counts identical |
-| SEB path | `backtrackWithNodes`, priority `(count, label)` | `rp_coarsening_path` | 454 steps: `n_leaves` identical, `logLik` / `looL2ErrorApprox` within 1e-9 |
+| SEB path | `backtrackWithNodes`, priority `(count, label)` | `rp_coarsening_path` | 454 steps: `n_leaves` identical, `logLik` / `looL2ErrorApprox` within 1e-9 relative (1e-12 of the path's scale near 0) |
 | SPC path | priority `((1 - c/n) v, label)` | the same histogram with `priority := 'spc'` | 454 steps, identical as above |
 
 So these match the maintained reference exactly: the labels, the midpoint convention (`>= mid` right), the

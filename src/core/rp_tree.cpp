@@ -7,6 +7,14 @@
 
 namespace rp {
 
+//! a + b, or Error if it does not fit in 64 bits.
+static uint64_t AddCounts(uint64_t a, uint64_t b) {
+	if (b > UINT64_MAX - a) {
+		throw Error("rp: counts overflow 64 bits");
+	}
+	return a + b;
+}
+
 Priority ParsePriority(const std::string &name) {
 	std::string lower(name);
 	std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
@@ -137,13 +145,22 @@ static bool Covers(const Leaf &leaf, const Cell &cell, int max_depth) {
 	return cell.label.Ancestor(max_depth - leaf.Depth()) == leaf.label;
 }
 
+//! The last depth-D descendant of l: its leftmost one with the low (D - depth) bits set.
+static Label LastDescendant(const Label &l, int max_depth) {
+	const int k = max_depth - l.Depth();
+	const Label start = l.Shl(k);
+	const Label ones = k >= 64 ? Label {(k == 64 ? 0 : (~uint64_t(0) >> (128 - k))), ~uint64_t(0)}
+	                           : Label {0, k == 0 ? 0 : (~uint64_t(0) >> (64 - k))};
+	return Label {start.hi | ones.hi, start.lo | ones.lo};
+}
+
 static size_t ConsumeLeaf(const std::vector<Cell> &cells, size_t i, const Leaf &leaf, int max_depth) {
 	if ((leaf.label.hi == 0 && leaf.label.lo == 0) || leaf.Depth() > max_depth || leaf.count == 0) {
 		throw Error("rp: invalid leaf (deeper than D or empty)");
 	}
 	uint64_t sum = 0;
 	for (; i < cells.size() && Covers(leaf, cells[i], max_depth); i++) {
-		sum += cells[i].count;
+		sum = AddCounts(sum, cells[i].count);
 	}
 	if (sum != leaf.count) {
 		throw Error("rp: leaves do not partition the cells (a leaf's count differs from its cells')");
@@ -152,10 +169,15 @@ static size_t ConsumeLeaf(const std::vector<Cell> &cells, size_t i, const Leaf &
 }
 
 void CheckLeaves(const std::vector<Cell> &cells, const std::vector<Leaf> &leaves, int max_depth) {
-	// cells are sorted and leaves left to right, so each leaf consumes the next run of cells
+	// cells are sorted and leaves left to right, so each leaf consumes the next run of cells; each leaf must
+	// start after the previous one ends, or leaves could overlap (a leaf and its ancestor) and still add up
 	size_t i = 0;
-	for (const auto &leaf : leaves) {
-		i = ConsumeLeaf(cells, i, leaf, max_depth);
+	for (size_t j = 0; j < leaves.size(); j++) {
+		if (j && leaves[j].Depth() <= max_depth && leaves[j - 1].Depth() <= max_depth &&
+		    !(LastDescendant(leaves[j - 1].label, max_depth) < leaves[j].label.Shl(max_depth - leaves[j].Depth()))) {
+			throw Error("rp: leaves overlap or are out of order");
+		}
+		i = ConsumeLeaf(cells, i, leaves[j], max_depth);
 	}
 	if (i != cells.size()) {
 		throw Error("rp: leaves do not partition the cells (cells left over, or leaves out of order)");
@@ -169,7 +191,7 @@ static void CheckCells(const std::vector<Cell> &cells, int max_depth, uint64_t n
 		if (c.label.Depth() != max_depth || c.count == 0 || (i && !(cells[i - 1].label < c.label))) {
 			throw Error("rp: cells must be distinct, sorted, at depth D and non-empty");
 		}
-		sum += c.count;
+		sum = AddCounts(sum, c.count);
 	}
 	if (sum != n) {
 		throw Error("rp: cell counts do not sum to n");
@@ -224,7 +246,7 @@ static std::vector<Cell> MergeCells(const std::vector<Cell> &a, const std::vecto
 		} else if (i == a.size() || b[j].label < a[i].label) {
 			out.push_back(b[j++]);
 		} else {
-			out.push_back(Cell {a[i].label, a[i].count + b[j].count});
+			out.push_back(Cell {a[i].label, AddCounts(a[i].count, b[j].count)});
 			i++;
 			j++;
 		}

@@ -47,6 +47,22 @@ SELECT list(rp_density(h, [0.3]) ORDER BY k) FROM hs;
 ----
 [1.0, 0.5, 1.0, 1.0]
 
+# rows whose histograms share their cells and leaves but not the root box: not taken for the same histogram.
+# Root-only histograms (default threshold 10): [0,1] gives 4/(4*1) = 1 at 0.3, the same counts in [0,2] 4/(4*2)
+query I
+WITH a AS (SELECT rp_histogram([x], [0.0], [1.0], 3) AS h FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x))
+SELECT list(rp_density(CASE WHEN k = 1 THEN h ELSE struct_update(h, hi := [2.0]) END, [0.3]) ORDER BY k)
+FROM a, (VALUES (1), (2), (1), (2)) v(k);
+----
+[1.0, 1.0, 0.5, 0.5]
+
+# a huge root box: the density is (count / n) / volume, never count / (n * volume), which would overflow to 0
+query I
+SELECT rp_density(h, [1e307]) BETWEEN 2.49e-308 AND 2.51e-308
+FROM (SELECT rp_histogram([x], [0.0], [4e307], 1) AS h FROM (SELECT 1e307 * (i % 3) AS x FROM range(8) r(i)));
+----
+true
+
 query I
 SELECT rp_density(NULL, [0.5]) IS NULL;
 ----

@@ -291,3 +291,7 @@ bool rp_histogram_row_equals(duckdb_vector in, idx_t row, const rp::Histogram &h
 	       DoublesEqual(Child(in, HI), row, h.paving.hi) && PairsEqual(Child(in, CELLS), row, CELL_COUNT, h.cells) &&
 	       PairsEqual(Child(in, LEAVES), row, LEAF_COUNT, h.leaves);
 }
+
+bool rp_histogram_header_equals(duckdb_vector in, idx_t row, const rp::Histogram &h) {
+	return !rp_row_is_null(in, row) && HeaderEqual(in, row, h);
+}
