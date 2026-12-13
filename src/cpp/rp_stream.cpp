@@ -127,26 +127,29 @@ void AddChunk(DataChunk &chunk, vector<rp::Cell> &cells, uint64_t &skipped) {
 	}
 }
 
+//! Stops the counting query when the caller's query was interrupted.
+void CheckInterrupt(ClientContext &caller, Connection &con) {
+	if (caller.IsInterrupted()) {
+		con.Interrupt();
+		throw InterruptException();
+	}
+}
+
+//! Whether nothing is left for this thread to run before the rows are fetched.
+bool Settled(QueryResultState state) {
+	return state == QueryResultState::FINISHED || state == QueryResultState::EXECUTION_ERROR ||
+	       state == QueryResultState::READY;
+}
+
 //! Runs the query to completion task by task, so that an interrupt of the caller's query stops it: the counting
 //! connection is independent (DuckDB 2.0.1 has no caller-linked connections), so it is interrupted explicitly.
 void Drive(ClientContext &caller, Connection &con, QueryResult &result) {
 	result.Materialize();
-	for (;;) {
-		if (caller.IsInterrupted()) {
-			con.Interrupt();
-			throw InterruptException();
-		}
-		switch (result.ExecuteTask()) {
-		case QueryResultState::FINISHED:
-		case QueryResultState::EXECUTION_ERROR:
-		case QueryResultState::READY: // nothing left to run on this thread before the rows are fetched
-			return;
-		case QueryResultState::BLOCKED:
-		case QueryResultState::NO_TASKS_AVAILABLE:
+	for (auto state = QueryResultState::NOT_READY; !Settled(state);) {
+		CheckInterrupt(caller, con);
+		state = result.ExecuteTask();
+		if (state == QueryResultState::BLOCKED || state == QueryResultState::NO_TASKS_AVAILABLE) {
 			result.WaitForTask();
-			break;
-		default:
-			break;
 		}
 	}
 }

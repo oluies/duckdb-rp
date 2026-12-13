@@ -9,59 +9,45 @@ Every point is labelled once with its cell at a maximal depth D. The adaptive tr
 and the model selection are then derived from the aggregated `(label, count)` table without another
 pass over the data, so DuckDB's parallel, spillable aggregation does the heavy work.
 
-> **Status: work in progress.** Milestone M1 (`rp_cell`) is done. The rest of the API below is agreed
-> and being built; see [NOTES.md](NOTES.md), Section 12.
+Docs: **https://oluies.github.io/duckdb-rp/** — with [rp explained](https://oluies.github.io/duckdb-rp/explained/)
+(every formula, annotated), the [notebook](https://oluies.github.io/duckdb-rp/notebook/) that checks each formula
+against the extension, and the [playground](https://oluies.github.io/duckdb-rp/demo/playground.html) (DuckDB-WASM).
 
-## Status
+## Functions
 
-| Milestone | Functions | State |
-|---|---|---|
-| M1 | `rp_cell` | done |
-| M2 | `rp_histogram` aggregate, `rp_to_blob` / `rp_from_blob` (versioned binary format, FORMAT.md) | in progress |
-| M3 | `rp_density`, `rp_leaves` | planned |
-| M4 | `rp_coarsening_path`, `rp_select` (LOO-CV, penalised likelihood) | planned |
-| M5 | `rp_merge_states`, `rp_histogram_stream`, benchmarks (1e6 to 1e8 points, d = 2 and 10) | planned |
-| M6 | "explained" docs with a marimo notebook, Scala.js + Laminar playground on DuckDB-WASM | planned |
-
-## Usage (available now)
-
-A locally built extension is unsigned: start DuckDB with `-unsigned` (the CLI) or
-`allow_unsigned_extensions = true` (clients), or use the `build/release/duckdb` shell, which has it built in.
+```sql
+rp_cell(x DOUBLE[], lo DOUBLE[], hi DOUBLE[], D INTEGER) -> UHUGEINT          -- the depth-D cell of a point
+rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL)             -- aggregate -> histogram STRUCT
+rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ...)     -- the same, counted by GROUP BY (spills)
+rp_density(h, x DOUBLE[]) -> DOUBLE
+rp_leaves(h) -> TABLE(label, depth, count, volume, density)
+rp_coarsening_path(h, tau := 1.0) -> TABLE(step, n_leaves, loglik, penalty, loocv_score)
+rp_select(h, method := 'loocv' | 'penalised', tau := 1.0) -> histogram STRUCT
+rp_to_blob(h) -> BLOB, rp_from_blob(b) -> histogram STRUCT, rp_merge_states(a BLOB, b BLOB) -> BLOB
+SET rp_max_cells = N                                                          -- cap distinct cells per aggregate state
+```
 
 ```sql
 LOAD 'build/release/extension/rp/rp.duckdb_extension';
-
--- The depth-D cell of a point in the root box [lo, hi], as a UHUGEINT label:
--- root = 1, left child 2n, right child 2n + 1; depth = index of the most significant bit.
-SELECT rp_cell([1.0, 0.5], [0.0, 0.0], [2.0, 1.0], 3);   -- 13 = 0b1101: right, left, right
+SELECT rp_cell([1.0, 0.5], [0.0, 0.0], [2.0, 1.0], 3);                       -- 13 = 0b1101: right, left, right
+CREATE TABLE h AS SELECT rp_histogram(x, [0, 0], [1, 1], 30, threshold := 20) AS h FROM points;
+SELECT * FROM rp_leaves((SELECT h FROM h));
+SELECT rp_density(rp_select(h), [0.3, 0.5]) FROM h;
 ```
 
-- Each split is at the midpoint of the box's **first widest** coordinate. A point with `x >= mid` goes
-  right and `x < mid` goes left (the paper's convention, and SparksInTheDark's).
-- The root box is closed `[lo, hi]`. A point outside it, or with a NaN or NULL coordinate, gives NULL.
-- `0 <= D <= 127`: a label needs D + 1 bits of a UHUGEINT. A dimension mismatch, a bad box or D out of
-  range is an error.
-- `x`, `lo` and `hi` may be `DOUBLE[]`, `FLOAT[]` or fixed-size arrays.
+A locally built extension is unsigned: start DuckDB with `-unsigned` (the CLI) or
+`allow_unsigned_extensions = true` (clients), or use the `build/release/duckdb` shell.
 
-## Planned API
+- Splits at the midpoint of the **first widest** side; `x >= mid` goes right (the paper's and SparksInTheDark's
+  convention). The root box `[lo, hi]` is closed; other points are `n_skipped`.
+- **SEB** splits while `count > threshold` (default 10); **SPC** while `count > n/2` or
+  `(1 - count/n) * vol / root_vol > threshold` (default 0.001). `D <= 127` (UHUGEINT labels).
+- The STRUCT keeps the depth-D cells, so `rp_merge_states` is exact and the result is the same on any number of
+  threads. `make compare_reference` runs the Scala/Spark reference next to rp: leaves, coarsening paths,
+  log-likelihood and LOO-CV agree exactly.
 
-```sql
-rp_histogram(x DOUBLE[], lo DOUBLE[], hi DOUBLE[], D INTEGER,
-             priority VARCHAR := 'seb', threshold DOUBLE := ...)      -- aggregate -> STRUCT
-rp_leaves(h)            -> TABLE(label UHUGEINT, depth INT, count BIGINT, volume DOUBLE, density DOUBLE)
-rp_density(h, x DOUBLE[]) -> DOUBLE
-rp_coarsening_path(h, tau := 1.0) -> TABLE(step, n_leaves, loglik, penalty, loocv_score)
-rp_select(h, method := 'loocv', tau := 1.0) -> STRUCT
-rp_to_blob(h) / rp_from_blob(b) / rp_merge_states(a BLOB, b BLOB)
-rp_histogram_stream(query, ...)  -- GROUP BY label in DuckDB (spillable) when distinct cells approach n
-```
-
-- **SEB** (statistically equivalent blocks): split a cell while `count > threshold` (default 10).
-- **SPC** (support carving): split while `count > n/2` or `(1 - count/n) * vol / root_vol > threshold`
-  (default 0.001).
-
-The exact formulas, where each comes from, and where the paper and the reference code disagree are in
-[NOTES.md](NOTES.md).
+The formulas, their sources, and where the paper and the reference disagree are in [NOTES.md](NOTES.md); the
+binary format is in [FORMAT.md](FORMAT.md); benchmarks in [benchmark/README.md](benchmark/README.md).
 
 ## Building and testing
 
@@ -73,6 +59,11 @@ GEN=ninja make release      # DuckDB + build/release/extension/rp/rp.duckdb_exte
 make test                   # SQL logic tests (test/sql)
 make test_core              # core tests under ASan/UBSan, no DuckDB needed
 make test_threads           # core on 8 threads under ThreadSanitizer
+make test_interrupt         # long functions stop on con.interrupt() (uv, Python 3.15)
+make crap                   # CRAP < 10 per C++ function: lizard complexity x clang coverage of all tests
+make notebook               # the marimo notebook, asserting every formula against the build
+make compare_reference      # against the SparksInTheDark reference (sbt, Spark, Java 17; manual)
+benchmark/run.sh            # 1e6..1e8 points, d = 2 and 10: wall time and peak memory
 ```
 
 The extension is C++17 with no dependencies beyond DuckDB. `src/core` holds the algorithm and has no
