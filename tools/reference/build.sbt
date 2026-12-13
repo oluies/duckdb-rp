@@ -2,7 +2,7 @@
 // build/reference/sitd, pinned) plus Compare.scala, with the reference's own Scala and Spark versions.
 // Spark 3.1 on Java 17 needs the module system opened up.
 name := "rp-compare-reference"
-scalaVersion := "2.12.15"
+scalaVersion := "2.13.18"
 Compile / unmanagedSourceDirectories := Seq(
   baseDirectory.value / "sitd" / "src" / "main" / "scala",
   baseDirectory.value / "driver"
