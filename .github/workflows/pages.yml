@@ -101,7 +101,7 @@ jobs:
         env:
           RP_EXTENSION: ${{ github.workspace }}/linux/rp.duckdb_extension
         run: uvx marimo@0.25.2 export html --sandbox notebooks/rp_explained.py -o _site/notebook/index.html
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
