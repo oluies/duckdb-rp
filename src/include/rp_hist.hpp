@@ -102,7 +102,7 @@ class LeafIndex {
 public:
 	explicit LeafIndex(const Histogram &h);
 	//! The leaf's index, or -1 if the cell lies in no leaf (an empty region).
-	long Find(const Label &cell) const;
+	int64_t Find(const Label &cell) const;
 
 private:
 	const Histogram &h_;

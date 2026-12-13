@@ -22,15 +22,15 @@ public:
 	}
 	void U16(uint16_t v) {
 		U8(uint8_t(v));
-		U8(uint8_t(v >> 8));
+		U8(uint8_t(v >> 8u));
 	}
 	void U32(uint32_t v) {
 		U16(uint16_t(v));
-		U16(uint16_t(v >> 16));
+		U16(uint16_t(v >> 16u));
 	}
 	void U64(uint64_t v) {
 		U32(uint32_t(v));
-		U32(uint32_t(v >> 32));
+		U32(uint32_t(v >> 32u));
 	}
 	void F64(double v) {
 		uint64_t bits;
@@ -65,15 +65,15 @@ public:
 	}
 	uint16_t U16() {
 		uint16_t lo = U8();
-		return uint16_t(lo | uint16_t(U8()) << 8);
+		return uint16_t(uint32_t(lo) | (uint32_t(U8()) << 8u)); // in uint32_t: a uint16_t would promote to int
 	}
 	uint32_t U32() {
 		uint32_t lo = U16();
-		return lo | uint32_t(U16()) << 16;
+		return lo | uint32_t(U16()) << 16u;
 	}
 	uint64_t U64() {
 		uint64_t lo = U32();
-		return lo | uint64_t(U32()) << 32;
+		return lo | uint64_t(U32()) << 32u;
 	}
 	double F64() {
 		uint64_t bits = U64();
@@ -163,7 +163,7 @@ Header ReadHeader(Reader &r) {
 	h.params.threshold = r.F64();
 	h.n = r.U64();
 	h.skipped = r.U64();
-	if (h.dim == 0 || h.dim > (1u << 20) || h.depth > uint32_t(kMaxDepth)) {
+	if (h.dim == 0 || h.dim > (1u << 20u) || h.depth > uint32_t(kMaxDepth)) {
 		throw Error("rp: blob has an invalid dimension or depth");
 	}
 	return h;

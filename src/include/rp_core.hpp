@@ -32,7 +32,7 @@ struct Label {
 	}
 	//! The child: 2n + bit.
 	Label Child(unsigned bit) const {
-		return Label {(hi << 1) | (lo >> 63), (lo << 1) | (bit & 1u)};
+		return Label {(hi << 1u) | (lo >> 63u), (lo << 1u) | (bit & 1u)};
 	}
 	//! The ancestor k levels up (n >> k), 0 <= k <= 127.
 	Label Ancestor(int k) const;
@@ -56,8 +56,8 @@ struct Label {
 
 struct LabelHash {
 	size_t operator()(const Label &l) const {
-		uint64_t h = l.lo * 0x9E3779B97F4A7C15ULL ^ (l.hi + 0x632BE59BD9B4E019ULL + (l.lo >> 29));
-		return static_cast<size_t>(h ^ (h >> 31));
+		uint64_t h = l.lo * 0x9E3779B97F4A7C15ULL ^ (l.hi + 0x632BE59BD9B4E019ULL + (l.lo >> 29u));
+		return static_cast<size_t>(h ^ (h >> 31u));
 	}
 };
 

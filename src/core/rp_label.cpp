@@ -13,9 +13,9 @@ Label Label::Ancestor(int k) const {
 		return *this;
 	}
 	if (k >= 64) {
-		return Label {0, hi >> (k - 64)};
+		return Label {0, hi >> unsigned(k - 64)};
 	}
-	return Label {hi >> k, (lo >> k) | (hi << (64 - k))};
+	return Label {hi >> unsigned(k), (lo >> unsigned(k)) | (hi << unsigned(64 - k))};
 }
 
 Label Label::Shl(int k) const {
@@ -23,15 +23,15 @@ Label Label::Shl(int k) const {
 		return *this;
 	}
 	if (k >= 64) {
-		return Label {lo << (k - 64), 0};
+		return Label {lo << unsigned(k - 64), 0};
 	}
-	return Label {(hi << k) | (lo >> (64 - k)), lo << k};
+	return Label {(hi << unsigned(k)) | (lo >> unsigned(64 - k)), lo << unsigned(k)};
 }
 
 static int MsbIndex(uint64_t v) {
 	int i = -1;
 	while (v) {
-		v >>= 1;
+		v >>= 1u;
 		i++;
 	}
 	return i;
@@ -77,7 +77,7 @@ static void CheckBox(const double *lo, const double *hi, int d) {
 // root * 2^-k, k <= depth, must be a finite normal double, or densities would be infinite or zero.
 static double RootVolume(const double *lo, const double *hi, int d, int depth) {
 	double mant = 1; // in [0.5, 1) after the first step
-	long exponent = 0;
+	int64_t exponent = 0;
 	for (int i = 0; i < d; i++) {
 		int e_width = 0, e_prod = 0;
 		const double m_width = std::frexp(hi[i] - lo[i], &e_width);
@@ -148,14 +148,14 @@ bool CellOf(const Paving &p, const double *x, double *work, Label *out) {
 
 std::string ToString(const Label &l) {
 	// repeated division of the 128-bit value by 10, via four 32-bit limbs
-	uint32_t limb[4] = {uint32_t(l.hi >> 32), uint32_t(l.hi), uint32_t(l.lo >> 32), uint32_t(l.lo)};
+	uint32_t limb[4] = {uint32_t(l.hi >> 32u), uint32_t(l.hi), uint32_t(l.lo >> 32u), uint32_t(l.lo)};
 	std::string digits;
 	bool nonzero = true;
 	while (nonzero) {
 		uint64_t rem = 0;
 		nonzero = false;
 		for (auto &w : limb) {
-			uint64_t cur = (rem << 32) | w;
+			uint64_t cur = (rem << 32u) | w;
 			w = uint32_t(cur / 10);
 			rem = cur % 10;
 			nonzero |= w != 0;

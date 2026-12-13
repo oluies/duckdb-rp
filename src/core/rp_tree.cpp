@@ -105,7 +105,7 @@ private:
 		}
 	}
 	void CheckInterrupt() {
-		if (interrupted_ && (++visited_ & 4095) == 0 && interrupted_()) {
+		if (interrupted_ && (++visited_ & 4095u) == 0 && interrupted_()) {
 			throw InterruptedError();
 		}
 	}
@@ -149,8 +149,8 @@ static bool Covers(const Leaf &leaf, const Cell &cell, int max_depth) {
 static Label LastDescendant(const Label &l, int max_depth) {
 	const int k = max_depth - l.Depth();
 	const Label start = l.Shl(k);
-	const Label ones = k >= 64 ? Label {(k == 64 ? 0 : (~uint64_t(0) >> (128 - k))), ~uint64_t(0)}
-	                           : Label {0, k == 0 ? 0 : (~uint64_t(0) >> (64 - k))};
+	const Label ones = k >= 64 ? Label {(k == 64 ? 0 : (~uint64_t(0) >> unsigned(128 - k))), ~uint64_t(0)}
+	                           : Label {0, k == 0 ? 0 : (~uint64_t(0) >> unsigned(64 - k))};
 	return Label {start.hi | ones.hi, start.lo | ones.lo};
 }
 
@@ -216,12 +216,12 @@ LeafIndex::LeafIndex(const Histogram &h) : h_(h) {
 	}
 }
 
-long LeafIndex::Find(const Label &cell) const {
+int64_t LeafIndex::Find(const Label &cell) const {
 	auto it = std::upper_bound(starts_.begin(), starts_.end(), cell);
 	if (it == starts_.begin()) {
 		return -1;
 	}
-	const long i = long(it - starts_.begin()) - 1;
+	const int64_t i = int64_t(it - starts_.begin()) - 1;
 	const Leaf &leaf = h_.leaves[size_t(i)];
 	return cell.Ancestor(h_.paving.depth - leaf.Depth()) == leaf.label ? i : -1;
 }
@@ -233,7 +233,7 @@ bool DensityAt(const Histogram &h, const LeafIndex &index, const double *x, doub
 		}
 	}
 	Label cell;
-	long i = rp::CellOf(h.paving, x, work, &cell) ? index.Find(cell) : -1;
+	int64_t i = rp::CellOf(h.paving, x, work, &cell) ? index.Find(cell) : -1;
 	*out = i < 0 ? 0.0 : h.Density(h.leaves[size_t(i)]);
 	return true;
 }

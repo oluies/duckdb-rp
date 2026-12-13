@@ -39,12 +39,13 @@ set(EXTENSION_SOURCES
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})
 
-
 foreach(_target ${EXTENSION_NAME} ${LOADABLE_EXTENSION_NAME})
-  # duckdb.h would declare the C API dllimport on Windows; this extension links DuckDB statically.
+  # duckdb.h would declare the C API dllimport on Windows; this extension links
+  # DuckDB statically.
   target_compile_definitions(${_target} PRIVATE "DUCKDB_C_API=")
   if(RP_COVERAGE)
-    target_compile_options(${_target} PRIVATE -fprofile-instr-generate -fcoverage-mapping -O0 -g)
+    target_compile_options(${_target} PRIVATE -fprofile-instr-generate
+                                              -fcoverage-mapping -O0 -g)
   endif()
 endforeach()
 

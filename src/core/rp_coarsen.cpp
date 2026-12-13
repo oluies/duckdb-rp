@@ -206,7 +206,7 @@ bool Better(const PathStep &s, const PathStep &best, SelectMethod method) {
 
 //! Asks `interrupted` every 4096 steps.
 void CheckInterrupt(const Interrupted &interrupted, size_t step) {
-	if ((step & 4095) == 0 && interrupted && interrupted()) {
+	if ((step & 4095u) == 0 && interrupted && interrupted()) {
 		throw InterruptedError();
 	}
 }
