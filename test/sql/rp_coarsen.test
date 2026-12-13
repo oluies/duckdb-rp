@@ -1,0 +1,113 @@
+# name: test/sql/rp_coarsen.test
+# description: rp_coarsening_path and rp_select (M4; NOTES.md, Sections 5-6)
+# group: [sql]
+
+require rp
+
+# Four points in [0,1], D = 3, SEB 1: leaves 8:2, 5:1, 3:1 (n = 4). Merges by least priority: 4 (count 2),
+# 2 (count 3), the root (count 4). loglik = sum c ln(c / (n v)); loocv = sum (c/n)^2/v - 2c(c-1)/(v n(n-1)).
+statement ok
+CREATE TABLE h AS SELECT rp_histogram([x], [0.0], [1.0], 3, threshold := 1) AS h
+FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x);
+
+query IIIII
+SELECT step, n_leaves, round(loglik, 9), penalty, round(loocv_score, 9) FROM rp_coarsening_path((SELECT h FROM h));
+----
+0	3	2.079441542	3.0	-0.291666667
+1	3	0.693147181	3.0	0.041666667
+2	2	0.523248144	2.0	-0.75
+3	1	0.0	1.0	-1.0
+
+# tau scales the penalty: m / tau
+query I
+SELECT list(penalty ORDER BY step) FROM rp_coarsening_path((SELECT h FROM h), tau := 0.5);
+----
+[6.0, 6.0, 4.0, 2.0]
+
+# LOO-CV is least at the root; loglik - m (tau = 1) is greatest at step 0: 3 ln 2 - 3 = -0.92
+query II
+SELECT [(l.label, l.count) FOR l IN (rp_select(h)).leaves], [(l.label, l.count) FOR l IN (rp_select(h, method := 'penalised')).leaves] FROM h;
+----
+[(1, 4)]	[(8, 2), (5, 1), (3, 1)]
+
+# with a large tau the penalty fades and the finest state wins; with a tiny one the root
+query II
+SELECT len((rp_select(h, method := 'penalised', tau := 1e6)).leaves), len((rp_select(h, method := 'penalized', tau := 1e-3)).leaves) FROM h;
+----
+3	1
+
+# rp_select keeps the cells, so the selection can be refined again
+query I
+SELECT (rp_select(h)).cells = h.cells FROM h;
+----
+true
+
+# lateral, one path per histogram; a path merges each strict ancestor of the leaves once:
+# false: leaf 8 (0.05, 0.06) -> 4, 2, 1 = 3 steps; true: leaves 10 (0.3), 15 (0.9) -> 5, 2, 7, 3, 1 = 5 steps
+query II
+SELECT g, max(step) FROM (SELECT x > 0.2 AS g, rp_histogram([x], [0.0], [1.0], 3, threshold := 0) AS h
+  FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x) GROUP BY g) s, rp_coarsening_path(s.h) GROUP BY g ORDER BY g;
+----
+false	3
+true	5
+
+query II
+SELECT count(*), (SELECT rp_select(NULL) IS NULL) FROM rp_coarsening_path(NULL);
+----
+0	true
+
+# --- larger data ---
+statement ok
+CREATE TABLE pts AS
+SELECT [(hash(i) % 1000003) / 1000003.0, ((hash(i * 7 + 1) % 1000003) / 1000003.0) ** 3] AS x FROM range(30000) r(i);
+
+statement ok
+CREATE TABLE big AS SELECT rp_histogram(x, [0, 0], [1, 1], 28, threshold := 20) AS h FROM pts;
+
+statement ok
+CREATE TABLE path AS SELECT * FROM rp_coarsening_path((SELECT h FROM big));
+
+# steps 0..K, n_leaves non-increasing, starts at the histogram's leaves and ends at the root
+query IIII
+SELECT min(step) = 0 AND max(step) = count(*) - 1,
+       bool_and(n_leaves <= prev OR prev IS NULL),
+       first(n_leaves ORDER BY step) = (SELECT len(h.leaves) FROM big),
+       last(n_leaves ORDER BY step) = 1
+FROM (SELECT step, n_leaves, lag(n_leaves) OVER (ORDER BY step) AS prev FROM path);
+----
+true	true	true	true
+
+# the root state: loglik = n ln(n / (n * root volume)) = 0, loocv = 1 - 2 = -1 (c = n, v = 1)
+query II
+SELECT round(loglik, 9), round(loocv_score, 9) FROM path ORDER BY step DESC LIMIT 1;
+----
+0.0	-1.0
+
+# rp_select picks the least-LOO state of the path, and its leaves describe a valid histogram
+query III
+SELECT len(s.leaves) = (SELECT n_leaves FROM path ORDER BY loocv_score, step LIMIT 1),
+       list_sum([l.count FOR l IN s.leaves]) = s.n,
+       abs(list_sum([l.density * l.volume FOR l IN s.leaves]) - 1) < 1e-9
+FROM (SELECT rp_select(h) AS s FROM big);
+----
+true	true	true
+
+query I
+SELECT rp_from_blob(rp_to_blob(rp_select(h))) = rp_select(h) FROM big;
+----
+true
+
+statement error
+SELECT rp_select(h, method := 'mde') FROM h;
+----
+method must be 'loocv' or 'penalised'
+
+statement error
+SELECT * FROM rp_coarsening_path((SELECT h FROM h), tau := 0);
+----
+tau must be positive
+
+statement error
+SELECT rp_select(h, tau := -1) FROM h;
+----
+tau must be positive

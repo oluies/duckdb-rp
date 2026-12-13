@@ -95,6 +95,33 @@ Histogram MakeHistogram(Paving paving, Params params, std::vector<Cell> cells, u
 //! leaf count = sum of its cells). Throws Error.
 void CheckLeaves(const std::vector<Cell> &cells, const std::vector<Leaf> &leaves, int max_depth);
 
+//! Finds the leaf holding a depth-D cell in O(log leaves): each leaf's label left-aligned to depth D (its leftmost
+//! depth-D descendant) is increasing along the leaves, so the candidate is the last leaf starting at or before the
+//! cell.
+class LeafIndex {
+public:
+	explicit LeafIndex(const Histogram &h);
+	//! The leaf's index, or -1 if the cell lies in no leaf (an empty region).
+	long Find(const Label &cell) const;
+
+private:
+	const Histogram &h_;
+	std::vector<Label> starts_;
+};
+
+//! The histogram's density at x (count / (n * volume) of the leaf holding x), 0 if x is in no leaf or outside
+//! the root box. `work` holds 2 * d doubles. Returns false if x has a NaN coordinate.
+bool DensityAt(const Histogram &h, const LeafIndex &index, const double *x, double *work, double *out);
+
+//! The histogram of the union of two data sets: cells added per label (exact: the depth-D cells are a sufficient
+//! statistic), counts and skipped rows summed, the threshold tree rebuilt (a selection on either is dropped).
+//! Needs the same root box, D, priority and threshold; throws Error otherwise.
+Histogram MergeHistograms(const Histogram &a, const Histogram &b, const Interrupted &interrupted = nullptr);
+
+//! Checks a histogram built from untrusted parts (a blob, a STRUCT): finite threshold, cells distinct, sorted,
+//! at depth D, non-empty and summing to n, and leaves partitioning them. Throws Error.
+void Validate(const Histogram &h);
+
 //! Versioned little-endian binary format (FORMAT.md). Round-trips exactly.
 std::string Serialize(const Histogram &h);
 //! Parses and fully validates; throws Error on any malformed input.

@@ -85,8 +85,8 @@ private:
 		}
 		// within the node's range, left-child cells come first: bit (D - depth - 1) of the label is 0
 		const int shift = max_depth_ - depth - 1;
-		auto first = cells_.begin() + begin;
-		auto mid = std::partition_point(first, cells_.begin() + end,
+		auto first = cells_.begin() + std::ptrdiff_t(begin);
+		auto mid = std::partition_point(first, cells_.begin() + std::ptrdiff_t(end),
 		                                [shift](const Cell &c) { return !c.label.Ancestor(shift).IsRight(); });
 		const size_t split = size_t(mid - cells_.begin());
 		if (split > begin) {
@@ -138,7 +138,7 @@ static bool Covers(const Leaf &leaf, const Cell &cell, int max_depth) {
 }
 
 static size_t ConsumeLeaf(const std::vector<Cell> &cells, size_t i, const Leaf &leaf, int max_depth) {
-	if (leaf.Depth() > max_depth || leaf.count == 0) {
+	if ((leaf.label.hi == 0 && leaf.label.lo == 0) || leaf.Depth() > max_depth || leaf.count == 0) {
 		throw Error("rp: invalid leaf (deeper than D or empty)");
 	}
 	uint64_t sum = 0;
@@ -160,6 +160,86 @@ void CheckLeaves(const std::vector<Cell> &cells, const std::vector<Leaf> &leaves
 	if (i != cells.size()) {
 		throw Error("rp: leaves do not partition the cells (cells left over, or leaves out of order)");
 	}
+}
+
+static void CheckCells(const std::vector<Cell> &cells, int max_depth, uint64_t n) {
+	uint64_t sum = 0;
+	for (size_t i = 0; i < cells.size(); i++) {
+		const auto &c = cells[i];
+		if (c.label.Depth() != max_depth || c.count == 0 || (i && !(cells[i - 1].label < c.label))) {
+			throw Error("rp: cells must be distinct, sorted, at depth D and non-empty");
+		}
+		sum += c.count;
+	}
+	if (sum != n) {
+		throw Error("rp: cell counts do not sum to n");
+	}
+}
+
+void Validate(const Histogram &h) {
+	if (std::isnan(h.params.threshold)) {
+		throw Error("rp: threshold must not be NaN");
+	}
+	CheckCells(h.cells, h.paving.depth, h.n);
+	CheckLeaves(h.cells, h.leaves, h.paving.depth);
+}
+
+LeafIndex::LeafIndex(const Histogram &h) : h_(h) {
+	starts_.reserve(h.leaves.size());
+	for (const auto &leaf : h.leaves) {
+		starts_.push_back(leaf.label.Shl(h.paving.depth - leaf.Depth()));
+	}
+}
+
+long LeafIndex::Find(const Label &cell) const {
+	auto it = std::upper_bound(starts_.begin(), starts_.end(), cell);
+	if (it == starts_.begin()) {
+		return -1;
+	}
+	const long i = long(it - starts_.begin()) - 1;
+	const Leaf &leaf = h_.leaves[size_t(i)];
+	return cell.Ancestor(h_.paving.depth - leaf.Depth()) == leaf.label ? i : -1;
+}
+
+bool DensityAt(const Histogram &h, const LeafIndex &index, const double *x, double *work, double *out) {
+	for (int i = 0; i < h.paving.d; i++) {
+		if (std::isnan(x[i])) {
+			return false;
+		}
+	}
+	Label cell;
+	long i = rp::CellOf(h.paving, x, work, &cell) ? index.Find(cell) : -1;
+	*out = i < 0 ? 0.0 : h.Density(h.leaves[size_t(i)]);
+	return true;
+}
+
+//! Two sorted cell lists merged, counts added on equal labels.
+static std::vector<Cell> MergeCells(const std::vector<Cell> &a, const std::vector<Cell> &b) {
+	std::vector<Cell> out;
+	out.reserve(a.size() + b.size());
+	size_t i = 0, j = 0;
+	while (i < a.size() || j < b.size()) {
+		if (j == b.size() || (i < a.size() && a[i].label < b[j].label)) {
+			out.push_back(a[i++]);
+		} else if (i == a.size() || b[j].label < a[i].label) {
+			out.push_back(b[j++]);
+		} else {
+			out.push_back(Cell {a[i].label, a[i].count + b[j].count});
+			i++;
+			j++;
+		}
+	}
+	return out;
+}
+
+Histogram MergeHistograms(const Histogram &a, const Histogram &b, const Interrupted &interrupted) {
+	if (!a.paving.SameGeometry(b.paving)) {
+		throw Error("rp: histograms to merge need the same root box (lo, hi) and depth D");
+	}
+	if (a.params.priority != b.params.priority || a.params.threshold != b.params.threshold) {
+		throw Error("rp: histograms to merge need the same priority and threshold");
+	}
+	return MakeHistogram(a.paving, a.params, MergeCells(a.cells, b.cells), a.skipped + b.skipped, interrupted);
 }
 
 } // namespace rp

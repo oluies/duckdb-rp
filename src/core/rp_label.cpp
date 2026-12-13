@@ -18,6 +18,16 @@ Label Label::Ancestor(int k) const {
 	return Label {hi >> k, (lo >> k) | (hi << (64 - k))};
 }
 
+Label Label::Shl(int k) const {
+	if (k <= 0) {
+		return *this;
+	}
+	if (k >= 64) {
+		return Label {lo << (k - 64), 0};
+	}
+	return Label {(hi << k) | (lo >> (64 - k)), lo << k};
+}
+
 static int MsbIndex(uint64_t v) {
 	int i = -1;
 	while (v) {

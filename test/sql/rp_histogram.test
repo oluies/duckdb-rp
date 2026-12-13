@@ -1,0 +1,237 @@
+# name: test/sql/rp_histogram.test
+# description: rp_histogram, rp_to_blob/rp_from_blob (NOTES.md, Sections 3-4 and Decisions)
+# group: [sql]
+
+require rp
+
+# Four points in [0,1], D = 3 (eighths): 0.05, 0.06 -> cell 8 (LLL); 0.3 -> 10 (LRL); 0.9 -> 15 (RRR)
+statement ok
+CREATE TABLE four AS SELECT * FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x);
+
+query II
+SELECT h.n, h.cells FROM (SELECT rp_histogram([x], [0.0], [1.0], 3) AS h FROM four);
+----
+4	[{'label': 8, 'count': 2}, {'label': 10, 'count': 1}, {'label': 15, 'count': 1}]
+
+# SEB 1: root 4 > 1, node 2 (3) and node 4 (2) split; 8 is at D; 5 and 3 hold one point each
+query I
+SELECT [(l.label, l.depth, l.count) FOR l IN (rp_histogram([x], [0.0], [1.0], 3, threshold := 1)).leaves] FROM four;
+----
+[(8, 3, 2), (5, 2, 1), (3, 1, 1)]
+
+# SEB with the default threshold 10: the root (4) is not split
+query I
+SELECT [(l.label, l.count) FOR l IN (rp_histogram([x], [0.0], [1.0], 3)).leaves] FROM four;
+----
+[(1, 4)]
+
+# SPC 0.3: root and node 2 split as majorities; node 4: (1-2/4)/4 = .125, node 5: (1-1/4)/4 = .1875 stay;
+# node 3: (1-1/4)/2 = .375 > .3 splits into 6 (empty, not created) and 7 (.1875)
+query I
+SELECT [(l.label, l.count) FOR l IN (rp_histogram([x], [0.0], [1.0], 3, priority := 'spc', threshold := 0.3)).leaves] FROM four;
+----
+[(4, 2), (5, 1), (7, 1)]
+
+# volumes are 2^-depth of the root, density = count / (n * volume)
+query I
+SELECT [(l.volume, l.density) FOR l IN (rp_histogram([x], [0.0], [1.0], 3, threshold := 1)).leaves] FROM four;
+----
+[(0.125, 4.0), (0.25, 1.0), (0.5, 0.5)]
+
+query III
+SELECT h.priority, h.threshold, h.dim FROM (SELECT rp_histogram([x], [0.0], [1.0], 3, priority := 'SPC') AS h FROM four);
+----
+spc	0.001	1
+
+# points outside the box, NaN or with NULL coordinates are skipped; NULL rows are ignored
+query II
+SELECT h.n, h.n_skipped FROM (
+  SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 4) AS h
+  FROM (VALUES ([0.5, 0.5]), ([1.5, 0.5]), (['nan'::DOUBLE, 0.1]), ([NULL, 0.2]), (NULL), ([1.0, 1.0])) t(x));
+----
+2	3
+
+# no point in the box: NULL
+query I
+SELECT rp_histogram([x], [0.0], [1.0], 3) IS NULL FROM (VALUES (2.0), (3.0)) t(x);
+----
+true
+
+query I
+SELECT rp_histogram([x], [0.0], [1.0], 3) IS NULL FROM four WHERE x > 5;
+----
+true
+
+# fixed-size arrays and FLOAT lists are accepted
+query I
+SELECT (rp_histogram([x, 1 - x]::DOUBLE[2], [0, 0], [1, 1], 6, threshold := 0)).n FROM four;
+----
+4
+
+# D = 127: every point at its own depth-127 cell, all leaves at depth 127 with threshold 0
+query II
+SELECT list_min([l.depth FOR l IN h.leaves]), len(h.leaves) FROM (SELECT rp_histogram([x], [0.0], [1.0], 127, threshold := 0) AS h FROM four);
+----
+127	4
+
+# --- larger data: thread count and grouping do not change the result ---
+statement ok
+CREATE TABLE pts AS
+SELECT i, i % 7 AS g,
+       [(hash(i) % 1000003) / 1000003.0, (hash(i * 31 + 7) % 999983) / 999983.0 * 0.5 + (i % 2) * 0.5] AS x
+FROM range(200000) r(i);
+
+statement ok
+SET threads = 1;
+
+statement ok
+CREATE TABLE one AS SELECT rp_to_blob(rp_histogram(x, [0, 0], [1, 1], 24, threshold := 50)) AS b FROM pts;
+
+statement ok
+CREATE TABLE one_g AS SELECT g, rp_to_blob(rp_histogram(x, [0, 0], [1, 1], 20, priority := 'spc', threshold := 1e-4)) AS b FROM pts GROUP BY g;
+
+statement ok
+SET threads = 8;
+
+query I
+SELECT (SELECT b FROM one) = rp_to_blob(rp_histogram(x, [0, 0], [1, 1], 24, threshold := 50)) FROM pts;
+----
+true
+
+query I
+SELECT count(*) FROM one_g JOIN (
+  SELECT g, rp_to_blob(rp_histogram(x, [0, 0], [1, 1], 20, priority := 'spc', threshold := 1e-4)) AS b FROM pts GROUP BY g
+) AS n8 USING (g) WHERE one_g.b = n8.b;
+----
+7
+
+statement ok
+RESET threads;
+
+# leaf counts and cell counts sum to n; densities integrate to 1 (sum density * volume)
+query III
+SELECT list_sum([l.count FOR l IN h.leaves]) = h.n, list_sum([c.count FOR c IN h.cells]) = h.n,
+       abs(list_sum([l.density * l.volume FOR l IN h.leaves]) - 1) < 1e-9
+FROM (SELECT rp_histogram(x, [0, 0], [1, 1], 24, threshold := 50) AS h FROM pts);
+----
+true	true	true
+
+# SEB: every leaf above depth D holds at most threshold points; its parent held more
+query I
+SELECT bool_and(l.count <= 50 OR l.depth = 24) FROM (SELECT unnest((rp_histogram(x, [0, 0], [1, 1], 24, threshold := 50)).leaves) AS l FROM pts);
+----
+true
+
+# every point's depth-D cell lies under exactly one leaf: join each point's ancestor at every leaf depth
+# (label >> (D - depth)) with the leaves
+statement ok
+CREATE TABLE leaves AS SELECT unnest(h.leaves, recursive := true) FROM (SELECT rp_histogram(x, [0, 0], [1, 1], 24, threshold := 50) AS h FROM pts);
+
+query II
+SELECT count(*), count(DISTINCT i) FROM pts, (SELECT DISTINCT depth FROM leaves) d, leaves l
+WHERE l.depth = d.depth AND rp_cell(x, [0, 0], [1, 1], 24) >> (24 - d.depth)::UHUGEINT = l.label;
+----
+200000	200000
+
+# --- blobs ---
+query I
+SELECT rp_from_blob(rp_to_blob(h)) = h FROM (SELECT rp_histogram(x, [0, 0], [1, 1], 24, threshold := 50) AS h FROM pts);
+----
+true
+
+query I
+SELECT rp_to_blob(rp_from_blob(b)) = b FROM one;
+----
+true
+
+# header: magic RPHG (52 50 48 47), version 1, priority 0 (seb)
+query I
+SELECT left(hex(b), 12) FROM one;
+----
+525048470100
+
+query II
+SELECT rp_to_blob(NULL), rp_from_blob(NULL) IS NULL;
+----
+NULL	true
+
+statement error
+SELECT rp_from_blob('RP'::BLOB);
+----
+truncated
+
+statement error
+SELECT rp_from_blob('XXXX\x01\x00\x00\x00'::BLOB);
+----
+bad magic
+
+statement error
+SELECT rp_from_blob(unhex(left(hex(b), 2 * octet_length(b)::INTEGER - 2))) FROM one;
+----
+truncated
+
+statement error
+SELECT rp_from_blob(b || '\x00'::BLOB) FROM one;
+----
+trailing bytes
+
+# a hand-made STRUCT whose leaves do not partition its cells is rejected
+statement error
+SELECT rp_to_blob({'dim': 1, 'max_depth': 1, 'lo': [0.0], 'hi': [1.0], 'priority': 'seb', 'threshold': 10.0,
+                   'n': 2, 'n_skipped': 0, 'cells': [{'label': 2::UHUGEINT, 'count': 2}],
+                   'leaves': [{'label': 3::UHUGEINT, 'depth': 1, 'count': 2, 'volume': 0.5, 'density': 2.0}]});
+----
+leaves do not partition the cells
+
+# --- errors ---
+statement error
+SELECT rp_histogram([x], [0.0], [1.0], 128) FROM four;
+----
+between 0 and 127
+
+statement error
+SELECT rp_histogram([x], [0.0, 0.0], [1.0], 3) FROM four;
+----
+lo and hi must have the same length
+
+statement error
+SELECT rp_histogram([x, x], [0.0], [1.0], 3) FROM four;
+----
+x has 2 coordinates, the root box 1
+
+statement error
+SELECT rp_histogram([x], [0.0], [1.0], 3, priority := 'mde') FROM four;
+----
+priority must be 'seb' or 'spc'
+
+statement error
+SELECT rp_histogram([x], [0.0], [1.0], 3, threshold := 'nan'::DOUBLE) FROM four;
+----
+NaN
+
+# lo, hi, D, priority and threshold must be constants
+statement error
+SELECT rp_histogram([x], [x], [1.0], 3) FROM four;
+----
+constant
+
+statement ok
+SET rp_max_cells = 2;
+
+statement error
+SELECT rp_histogram([x], [0.0], [1.0], 3) FROM four;
+----
+rp_max_cells
+
+statement ok
+RESET rp_max_cells;
+
+# identical aggregates in one query are bound once (bind data Equals); differing ones are kept apart
+query IIII
+SELECT rp_histogram([x], [0.0], [1.0], 3, threshold := 1) = rp_histogram([x], [0.0], [1.0], 3, threshold := 1),
+       rp_histogram([x], [0.0], [1.0], 3, threshold := 1) = rp_histogram([x], [0.0], [1.0], 3, threshold := 2),
+       rp_histogram([x], [0.0], [1.0], 3) = rp_histogram([x], [0.0], [2.0], 3),
+       rp_histogram([x], [0.0], [1.0], 3, priority := 'spc') = rp_histogram([x], [0.0], [1.0], 3)
+FROM four;
+----
+true	false	false	false

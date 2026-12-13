@@ -45,3 +45,11 @@ help:
 	@echo "make test_core        - core tests under ASan/UBSan (no DuckDB)"
 	@echo "make test_threads     - core on 8 threads under ThreadSanitizer (no DuckDB)"
 	@echo "make crap             - CRAP < 10 per C++ function (lizard + llvm-cov over all tests); exit 2 fails"
+	@echo "make test_interrupt   - rp_histogram, rp_select, rp_histogram_stream stop on con.interrupt() (uv, Python 3.15)"
+
+# rp_histogram, rp_select and rp_histogram_stream stop on con.interrupt() (Python via uv; CI).
+REFERENCE_PYTHON := uv run --quiet --no-project --python 3.15 --with duckdb==2.0.1 python -I
+EXTENSION_BINARY := build/release/extension/rp/rp.duckdb_extension
+.PHONY: test_interrupt
+test_interrupt: release
+	$(REFERENCE_PYTHON) test/python/interrupt.py $(EXTENSION_BINARY)

@@ -19,10 +19,22 @@ include_directories(src/include)
 set(EXTENSION_SOURCES
     # core: no DuckDB headers
     src/core/rp_label.cpp
+    src/core/rp_tree.cpp
+    src/core/rp_format.cpp
+    src/core/rp_coarsen.cpp
     # bindings on the stable C API (duckdb.h)
     src/functions/rp_cell.cpp
+    src/functions/rp_struct.cpp
+    src/functions/rp_blob.cpp
+    src/functions/rp_settings.cpp
+    src/functions/rp_density.cpp
+    src/functions/rp_leaves.cpp
     # C++ API: entry point
-    src/cpp/rp_extension.cpp)
+    src/cpp/rp_extension.cpp
+    src/cpp/rp_histogram.cpp
+    src/cpp/rp_macros.cpp
+    src/cpp/rp_select.cpp
+    src/cpp/rp_stream.cpp)
 
 build_static_extension(${TARGET_NAME} ${EXTENSION_SOURCES})
 build_loadable_extension(${TARGET_NAME} " " ${EXTENSION_SOURCES})

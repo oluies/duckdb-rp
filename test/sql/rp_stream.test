@@ -1,0 +1,98 @@
+# name: test/sql/rp_stream.test
+# description: rp_histogram_stream, the GROUP BY path for many distinct cells (M5)
+# group: [sql]
+
+require rp
+
+statement ok
+CREATE TABLE pts AS
+SELECT i, [(hash(i) % 1000003) / 1000003.0, ((hash(i * 7 + 1) % 1000003) / 1000003.0) ** 2] AS x FROM range(100000) r(i);
+
+# byte for byte the same histogram as the aggregate, for both priorities
+query I
+SELECT (SELECT rp_to_blob(h) FROM rp_histogram_stream('SELECT x FROM pts', [0, 0], [1, 1], 26, threshold := 30))
+     = (SELECT rp_to_blob(rp_histogram(x, [0, 0], [1, 1], 26, threshold := 30)) FROM pts);
+----
+true
+
+query I
+SELECT (SELECT rp_to_blob(h) FROM rp_histogram_stream('SELECT x FROM pts', [0, 0], [1, 1], 26, priority := 'spc'))
+     = (SELECT rp_to_blob(rp_histogram(x, [0, 0], [1, 1], 26, priority := 'spc')) FROM pts);
+----
+true
+
+# NULL points are left out, points outside the box are n_skipped, as in the aggregate
+query II
+SELECT h.n, h.n_skipped FROM rp_histogram_stream(
+  'SELECT * FROM (VALUES ([0.5, 0.5]), ([1.5, 0.5]), ([NULL, 0.2]), (NULL), ([1.0, 1.0])) t(x)', [0.0, 0.0], [1.0, 1.0], 4);
+----
+2	2
+
+query I
+SELECT h IS NULL FROM rp_histogram_stream('SELECT [2.0] FROM range(3)', [0.0], [1.0], 3);
+----
+true
+
+# the result feeds the other functions
+query I
+SELECT count(*) > 1 FROM rp_histogram_stream('SELECT x FROM pts', [0, 0], [1, 1], 26, threshold := 30) s, rp_leaves(s.h);
+----
+true
+
+statement error
+SELECT * FROM rp_histogram_stream('SELECT x, i FROM pts', [0, 0], [1, 1], 26);
+----
+must return one column
+
+statement error
+SELECT * FROM rp_histogram_stream('SELECT nope FROM pts', [0, 0], [1, 1], 26);
+----
+nope
+
+statement error
+SELECT * FROM rp_histogram_stream('SELECT x FROM pts', [0, 0], [1, 1], 200);
+----
+between 0 and 127
+
+statement error
+SELECT * FROM rp_histogram_stream('SELECT x FROM pts', [0, 0], [1], 26);
+----
+lo and hi must have the same length
+
+statement error
+SELECT * FROM rp_histogram_stream('SELECT x FROM pts', [0, 0], [1, 1], 26, priority := 'mde');
+----
+priority must be 'seb' or 'spc'
+
+statement error
+SELECT * FROM rp_histogram_stream('SELECT x FROM pts', [0, 0], [1, 1], 26, threshold := 'nan'::DOUBLE);
+----
+NaN
+
+# --- many distinct cells under a small memory_limit, with a temp_directory for the GROUP BY and the sort to spill to.
+# The result itself (a STRUCT with every cell and leaf, about 70 MB here) must still fit. ---
+statement ok
+CREATE TABLE many AS SELECT [(hash(i) % 1000000007) / 1000000007.0, (hash(i + 99) % 1000000007) / 1000000007.0] AS x
+FROM range(1000000) r(i);
+
+statement ok
+SET temp_directory = '__TEST_DIR__/rp_spill';
+
+statement ok
+SET memory_limit = '80MB';
+
+statement ok
+SET threads = 2;
+
+# at D = 60 nearly every point has a cell of its own; with threshold 0 every non-empty cell is a leaf
+query III
+SELECT h.n, len(h.cells) > 990000, len(h.leaves) = len(h.cells)
+FROM rp_histogram_stream('SELECT x FROM many', [0, 0], [1, 1], 60, threshold := 0);
+----
+1000000	true	true
+
+statement ok
+RESET memory_limit;
+
+statement ok
+RESET threads;

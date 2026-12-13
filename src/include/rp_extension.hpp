@@ -11,4 +11,13 @@ public:
 	std::string Version() const override;
 };
 
+//! C++-API registrations (src/cpp); NOTES.md, Section 10 gives the reason for each.
+void RegisterHistogram(ExtensionLoader &loader);
+void RegisterMacros(ExtensionLoader &loader);
+void RegisterSelect(ExtensionLoader &loader);
+void RegisterStream(ExtensionLoader &loader);
+
+//! The histogram STRUCT type (rp_struct.hpp) as a LogicalType.
+LogicalType HistogramLogicalType();
+
 } // namespace duckdb

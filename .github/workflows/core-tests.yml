@@ -38,3 +38,15 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - uses: seanmiddleditch/gha-setup-ninja@v6
       - run: make crap
+
+  interrupt:
+    name: test_interrupt (rp_histogram, rp_select, rp_histogram_stream stop on interrupt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: astral-sh/setup-uv@v6
+      - uses: seanmiddleditch/gha-setup-ninja@v6
+      - run: GEN=ninja make test_interrupt

@@ -276,6 +276,40 @@ targets, the CRAP gate) and none of its numerics. Deviations are recorded here a
   | SQL function | Layer | Why |
   |---|---|---|
   | `rp_cell` | C API (`src/functions/rp_cell.cpp`) | A positional scalar: LIST(DOUBLE) x3, INTEGER -> UHUGEINT, errors through `duckdb_scalar_function_set_error`. Nothing needs the C++ API. |
+  | `rp_to_blob`, `rp_from_blob` | C API (`src/functions/rp_blob.cpp`) | Fixed-type scalars (histogram STRUCT <-> BLOB). |
+  | histogram STRUCT codec | C API (`src/functions/rp_struct.cpp`) | Builds the STRUCT type and writes/reads it with `duckdb_struct_vector_get_child` and the list vector calls. The C++ aggregate's finalize calls it on `reinterpret_cast<duckdb_vector>(&result)`, as duck-emeans does. |
+  | `rp_max_cells` setting | C API (`src/functions/rp_settings.cpp`) | `duckdb_register_config_option`. |
+  | `rp_histogram` | **C++ API** (`src/cpp/rp_histogram.cpp`) | (1) `priority := 'seb'`, `threshold := NULL` are named parameters with defaults, which only `FunctionSignature::AddParameter` gives; the C API has no parameter names for aggregates. (2) An aggregate bind folds lo, hi, D, priority and threshold once (`GetNonNullConstant`) and rejects bad ones before the scan; C-API aggregates have no bind. (3) `ClientContext::IsInterrupted` during the tree build. (4) A destructive combine (`AggregateCombineType::ALLOW_DESTRUCTIVE`) takes over the source map instead of copying it. |
+
+  | `rp_density` | C API (`src/functions/rp_density.cpp`) | Scalar with per-thread init state (`duckdb_scalar_function_set_init`). It keeps the last parsed histogram and per chunk only compares the row's STRUCT with it (`rp_histogram_row_equals`), parsing again only when it changes. **No bind-time fold**: the C API's scalar bind copies the argument expression (`duckdb_scalar_function_bind_get_argument`), which fails for a scalar subquery ("Cannot copy BoundSubqueryExpression"), the usual way to pass a histogram. |
+  | `rp_leaf_list` | C API (`src/functions/rp_leaves.cpp`) | A validated histogram's leaves as a list, with depth, volume and density recomputed. |
+  | `rp_leaves` (table) | **C++ API**, table macro (`src/cpp/rp_macros.cpp`) | `SELECT unnest(rp_leaf_list(h), recursive := true)`. DuckDB 2.0 rejects subqueries as table function arguments, and the C API has no in-out (LATERAL) table functions, so a C-API table function could take neither `rp_leaves((SELECT h FROM t))` nor `FROM t, rp_leaves(t.h)`. A table macro is inlined as a subquery and takes both. The C API cannot register macros (`DefaultTableFunctionGenerator::CreateTableMacroInfo` + `ExtensionLoader::RegisterFunction(CreateMacroInfo &)`). |
+
+  | `rp_select` | **C++ API** (`src/cpp/rp_select.cpp`) | (1) The coarsening loop asks `ClientContext::IsInterrupted` once per merge; a C-API scalar cannot see the query's interrupt state. (2) `method := 'loocv'` and `tau := 1.0` are named parameters with defaults (`FunctionSignature`). The STRUCT is read and written by the C-API codec. Marked `SetFallible()`, as DuckDB 2.0 requires of throwing C++ scalars. |
+  | `rp_path_list` | **C++ API** (`src/cpp/rp_select.cpp`) | The path as a list, for the macro below. Interruptible as above. |
+  | `rp_coarsening_path` (table) | **C++ API**, table macro (`src/cpp/rp_macros.cpp`) | `SELECT unnest(rp_path_list(h, tau), recursive := true)` with `tau := 1.0`, for the same reasons as `rp_leaves`. |
+
+  Path length is the number of distinct strict ancestors of the leaves. In a sparse tree at large D (cells/n
+  close to 1) that is about leaves x (D - log2 leaves). 400k 10-dimensional points at D = 100 with threshold 0
+  give a 32.6M-step path: about 9 s for `rp_coarsening_path` and 17 s for `rp_select` (two streaming passes,
+  O(leaves) memory). A coarser D or a larger threshold shortens it in proportion. The coarsener needs no
+  per-ancestor bookkeeping, because merges only move leaves up within their own subtree: whether a subtree
+  holds a leaf never changes, so a static binary search over the original leaves answers it.
+
+  Path semantics (NOTES.md, Section 5): step 0 is the histogram, each step merges the cherry of least
+  priority ((priority, label) ascending), and the last step is the root. `n_leaves` counts non-empty leaves
+  and is non-increasing; it does not drop on a lone-leaf merge. `penalty = n_leaves / tau` (Decisions 3);
+  the reference's constant `log(e^{1/tau} - 1)` is left out because it does not move the argmax.
+  `loocv_score` is NULL when n < 2. `rp_select` takes the least `loocv_score`, or the greatest
+  `loglik - penalty` (`method := 'penalised'`), and the earliest (finest) step on ties, like the reference's
+  strict `<`/`>`. It keeps the cells, so its result can be merged and re-selected.
+
+  | `rp_merge_states` | C API (`src/functions/rp_blob.cpp`) | BLOB x BLOB -> BLOB; `duckdb_scalar_function_set_special_handling` so a NULL side reaches the function (it counts as an empty histogram). |
+  | `rp_histogram_stream` | **C++ API** (`src/cpp/rp_stream.cpp`) | Runs a counting query on a `Connection` to the caller's database; a C-API table function cannot reach the database. Interruptible between fetched chunks and during the tree build. `priority`/`threshold` are keyword-only (`AddKeywordOnly` with defaults). |
+
+  `rp_histogram`'s lo, hi, D, priority and threshold must be constants: a histogram's geometry is the same
+  for all its rows, and parallel partial states can only be combined if they share it.
+  NULL threshold means the priority's default.
 
   The C-API files are C++ (they share the C++ core) but include only `duckdb.h`, never DuckDB's C++
   headers. *Deviation from emeans*, whose `src/functions` are C11.
@@ -336,9 +370,32 @@ What changed relative to the original reference:
 
 ## 12. Milestones
 
-- M1 `rp_cell` (done). M2 `rp_histogram` + serialisation. M3 `rp_density`/`rp_leaves`. M4 coarsening path +
-  selection. M5 `rp_merge_states` + benchmarks.
+- M1 `rp_cell` (done). M2 `rp_histogram` + serialisation (done; FORMAT.md). M3 `rp_density`/`rp_leaves` (done). M4 coarsening path +
+  selection (done). M5 `rp_merge_states` + benchmarks.
 - **M6 (requested 2026-12-12): documentation like duck-emeans.** A Docusaurus site with an "explained" page
   that annotates every formula (KaTeX). A marimo notebook (`make notebook`) that recomputes each formula in
   Python and asserts equality with the built extension. A Scala.js + Laminar playground
   (`web/playground`, Mill) on DuckDB-WASM (`wasm_eh` build of the extension), published by `pages.yml`.
+
+## 13. rp_histogram vs rp_histogram_stream: when to use which
+
+Both give the same histogram, byte for byte (`test/sql/rp_stream.test`). They differ in where the
+(label_D, count) table lives while it is counted.
+
+- **`rp_histogram` (aggregate).** Each thread's partial state is a hash map from label to count on the C++
+  heap (about 50-60 bytes per distinct cell). It is fast and works with `GROUP BY` and in any query, but that
+  memory is **not** counted by `memory_limit` and cannot spill, and partial states are combined in memory.
+  Use it when the distinct cells are far fewer than the rows: low d, moderate D, or a large SEB threshold
+  with D chosen to match. `SET rp_max_cells = N` makes a state that grows past N cells fail cleanly instead of
+  exhausting memory.
+- **`rp_histogram_stream(query, lo, hi, D, ...)` (table function).** DuckDB counts
+  `GROUP BY rp_cell(x, lo, hi, D)` and sorts by label, and both of those spill to `temp_directory` under
+  `memory_limit`. Then the sorted counts are streamed into the tree build. Use it when the distinct cells
+  approach n (high d or large D: a 10-dimensional point at D = 100 is almost always alone in its cell), or
+  when the data is larger than memory.
+- **Either way the result holds every cell.** The histogram STRUCT carries all depth-D cells (they are
+  what makes `rp_merge_states` exact) and all leaves. When distinct cells are close to n, the result alone is
+  about 24 bytes per cell plus 44 per leaf, which must fit in memory. Lowering D is the remedy: it bounds the
+  cells by the box's resolution rather than by n. Benchmarks in `benchmark/README.md`.
+- `rp_histogram_stream` runs its query on a connection of its own. It sees committed tables, not the
+  caller's temporary tables or uncommitted changes.

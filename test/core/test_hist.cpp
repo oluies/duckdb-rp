@@ -1,6 +1,7 @@
 // Core tests of the histogram: split rules, the top-down build, merging, the binary format (no DuckDB).
 // Expected trees are derived by hand; the arithmetic is in the comments.
 #include "check.hpp"
+#include "rp_coarsen.hpp"
 #include "rp_hist.hpp"
 
 #include <algorithm>
@@ -83,6 +84,148 @@ void TestBuild() {
 	CHECK(h.Density(h.leaves[0]) == 2.0 / (4 * 0.125)); // leaf 8 at depth 3
 	// no cells: no leaves
 	CHECK(rp::BuildLeaves({}, 3, P(Priority::SEB, 1)).empty());
+}
+
+void TestDensity() {
+	// SEB 1 leaves of Four: 8 = [0, .125) density 4, 5 = [.25, .5) density 1, 3 = [.5, 1] density .5
+	auto h = Four(P(Priority::SEB, 1));
+	rp::LeafIndex index(h);
+	double work[2], d = -1;
+	auto at = [&](double x) {
+		CHECK(rp::DensityAt(h, index, &x, work, &d));
+		return d;
+	};
+	CHECK(at(0.0) == 4.0 && at(0.1) == 4.0);
+	CHECK(at(0.125) == 0.0 && at(0.2) == 0.0); // [.125, .25) is in no leaf (empty)
+	CHECK(at(0.25) == 1.0 && at(0.49) == 1.0);
+	CHECK(at(0.5) == 0.5 && at(1.0) == 0.5);
+	CHECK(at(1.5) == 0.0 && at(-1) == 0.0); // outside the root box
+	double nan = NAN;
+	CHECK(!rp::DensityAt(h, index, &nan, work, &d));
+	CHECK((Label {0, 5}.Shl(1) == Label {0, 10}));
+	CHECK((Label {0, 1}.Shl(64) == Label {1, 0}) && (Label {0, 3}.Shl(127).hi == (uint64_t(1) << 63)));
+	CHECK((Label {0, 1}.Shl(0) == Label {0, 1}));
+}
+
+bool Near(double a, double b) {
+	return std::fabs(a - b) < 1e-12;
+}
+
+void TestCoarsenHand() {
+	// SEB 1 leaves 8:2 (depth 3), 5:1, 3:1, n = 4. Cherries: 4 (8 + empty 9, priority 2) first; then 2 (4 + 5,
+	// priority 3); then the root (2 + 3, priority 4).
+	auto h = Four(P(Priority::SEB, 1));
+	auto path = rp::CoarseningPath(h, 1.0);
+	CHECK(path.size() == 4);
+	CHECK(path[1].merged == (Label {0, 4}) && path[2].merged == (Label {0, 2}) && path[3].merged == Label::Root());
+	CHECK(path[0].n_leaves == 3 && path[1].n_leaves == 3 && path[2].n_leaves == 2 && path[3].n_leaves == 1);
+	// loglik = sum c ln(c / (n v)): 2 ln 4 + 0 + ln .5 = 3 ln 2; 2 ln 2 + ln .5 = ln 2; 3 ln 1.5 + ln .5; 0
+	CHECK(Near(path[0].loglik, 3 * std::log(2.0)) && Near(path[1].loglik, std::log(2.0)));
+	CHECK(Near(path[2].loglik, 3 * std::log(1.5) - std::log(2.0)) && Near(path[3].loglik, 0));
+	// LOO = sum (c/n)^2/v - 2c(c-1)/(v n(n-1)), n(n-1) = 12:
+	// step 0: (2 - 4/1.5) + .25 + .125 = -7/24; step 1: (1 - 4/3) + .375 = 1/24; step 2: (1.125 - 2) + .125; step 3: 1
+	// - 2
+	CHECK(Near(path[0].loocv, -7.0 / 24) && Near(path[1].loocv, 1.0 / 24));
+	CHECK(Near(path[2].loocv, -0.75) && Near(path[3].loocv, -1));
+	CHECK(path[0].penalty == 3 && rp::CoarseningPath(h, 0.5)[0].penalty == 6);
+	CHECK(rp::SelectStep(path, rp::SelectMethod::LOOCV) == 3);
+	// loglik - m/tau, tau = 1: 3 ln 2 - 3 = -.92 (best), ln 2 - 3, .52 - 2, 0 - 1
+	CHECK(rp::SelectStep(path, rp::SelectMethod::PENALISED) == 0);
+	CHECK(LeafStr(rp::SelectHistogram(h, rp::SelectMethod::LOOCV, 1.0).leaves) == "1:4 ");
+	CHECK(LeafStr(rp::SelectHistogram(h, rp::SelectMethod::PENALISED, 1.0).leaves) == LeafStr(h.leaves));
+	auto two = rp::CoarsenTo(h, path, 2);
+	CHECK(LeafStr(two.leaves) == "2:3 3:1 ");
+	CHECK(rp::ParseSelectMethod("PENALIZED") == rp::SelectMethod::PENALISED);
+	CHECK_THROWS(rp::ParseSelectMethod("mde"));
+	CHECK_THROWS(rp::CoarseningPath(h, 0));
+	// SPC priorities: 4: (1 - 2/4)/4 = .125, then 2: (1 - 3/4)/2 = .125 -> tie on priority, smaller label (2) is
+	// not yet a cherry, so 4 then 2 then the root
+	auto spc = rp::CoarseningPath(Four(P(Priority::SPC, 0.3)), 1.0);
+	CHECK(spc.back().n_leaves == 1 && spc.back().merged == Label::Root());
+}
+
+void TestCoarsenRandom() {
+	// 2000 2D points: the path is monotone, ends at the root, merges every ancestor of the leaves once, and the
+	// incremental scores equal a recomputation on the coarsened histogram
+	double lo[2] = {0, 0}, hi[2] = {1, 1};
+	Paving p = Paving::Make(lo, hi, 2, 20);
+	std::mt19937_64 rng(3);
+	std::normal_distribution<double> g(0.5, 0.12);
+	rp::CellCounts counts;
+	double x[2], work[4];
+	for (int i = 0; i < 2000; i++) {
+		x[0] = std::min(1.0, std::max(0.0, g(rng)));
+		x[1] = std::min(1.0, std::max(0.0, g(rng) * g(rng) * 2));
+		Label l;
+		rp::CellOf(p, x, work, &l);
+		counts.Add(l);
+	}
+	auto h = rp::MakeHistogram(p, P(Priority::SEB, 15), counts.Sorted(), 0);
+	auto path = rp::CoarseningPath(h, 2.0);
+	CHECK(path.back().n_leaves == 1 && path.back().merged == Label::Root());
+	std::vector<Label> merged;
+	for (size_t i = 1; i < path.size(); i++) {
+		CHECK(path[i].n_leaves <= path[i - 1].n_leaves);
+		merged.push_back(path[i].merged);
+	}
+	std::sort(merged.begin(), merged.end());
+	CHECK(std::adjacent_find(merged.begin(), merged.end()) == merged.end()); // each merged once
+	size_t ancestors = 0;                                                    // distinct strict ancestors of leaves
+	{
+		std::vector<Label> all;
+		for (const auto &leaf : h.leaves) {
+			for (Label a = leaf.label.Ancestor(1); a.lo || a.hi; a = a.Ancestor(1)) {
+				all.push_back(a);
+			}
+		}
+		std::sort(all.begin(), all.end());
+		ancestors = size_t(std::unique(all.begin(), all.end()) - all.begin());
+	}
+	CHECK(merged.size() == ancestors);
+	for (auto m : {rp::SelectMethod::LOOCV, rp::SelectMethod::PENALISED}) {
+		auto streamed = rp::SelectHistogram(h, m, 2.0);
+		auto stored = rp::CoarsenTo(h, path, rp::SelectStep(path, m));
+		CHECK(LeafStr(streamed.leaves) == LeafStr(stored.leaves));
+	}
+	for (size_t k : {size_t(0), path.size() / 3, path.size() / 2, path.size() - 1}) {
+		auto c = rp::CoarsenTo(h, path, k);
+		rp::CheckLeaves(c.cells, c.leaves, 20);
+		auto again = rp::CoarseningPath(c, 2.0)[0];
+		CHECK(again.n_leaves == path[k].n_leaves);
+		CHECK(std::fabs(again.loglik - path[k].loglik) < 1e-9 * std::max(1.0, std::fabs(again.loglik)));
+		CHECK(std::fabs(again.loocv - path[k].loocv) < 1e-12);
+	}
+}
+
+bool SameHistogram(const rp::Histogram &a, const rp::Histogram &b);
+
+void TestMergeHistograms() {
+	// Four split into {0.05, 0.9} and {0.3, 0.06}: merged cells and leaves equal the histogram of all four
+	double lo = 0, hi = 1;
+	Paving p = Paving::Make(&lo, &hi, 1, 3);
+	auto make = [&](std::vector<double> xs, uint64_t skipped) {
+		rp::CellCounts c;
+		for (double x : xs) {
+			Label l;
+			double work[2];
+			rp::CellOf(p, &x, work, &l);
+			c.Add(l);
+		}
+		return rp::MakeHistogram(p, P(Priority::SEB, 1), c.Sorted(), skipped);
+	};
+	auto all = Four(P(Priority::SEB, 1));
+	all.skipped = 3;
+	auto merged = rp::MergeHistograms(make({0.05, 0.9}, 1), make({0.3, 0.06}, 2));
+	CHECK(SameHistogram(merged, all));
+	// a selection on an input is dropped: the merged tree is the threshold tree again
+	auto coarse = make({0.05, 0.9}, 1);
+	coarse.leaves = {Leaf {Label::Root(), 2}};
+	CHECK(SameHistogram(rp::MergeHistograms(coarse, make({0.3, 0.06}, 2)), all));
+	double lo2 = 0, hi2 = 2;
+	auto other = rp::MakeHistogram(Paving::Make(&lo2, &hi2, 1, 3), P(Priority::SEB, 1), {}, 0);
+	CHECK_THROWS(rp::MergeHistograms(all, other));
+	auto spc = rp::MakeHistogram(p, P(Priority::SPC, 1), {}, 0);
+	CHECK_THROWS(rp::MergeHistograms(all, spc));
 }
 
 void TestMergeOrder() {
@@ -180,6 +323,10 @@ void TestCorruption() {
 void RunHistTests() {
 	TestShouldSplit();
 	TestBuild();
+	TestDensity();
+	TestCoarsenHand();
+	TestCoarsenRandom();
+	TestMergeHistograms();
 	TestMergeOrder();
 	TestFormat();
 	TestCorruption();

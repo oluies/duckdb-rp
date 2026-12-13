@@ -1,0 +1,143 @@
+// rp_density(h, x DOUBLE[]) -> DOUBLE, on DuckDB's stable C API. The density of the histogram's leaf holding x,
+// 0 in empty regions and outside the root box; NULL for a NULL h or x, a NULL or NaN coordinate.
+// A dimension mismatch is an error.
+//
+// h is usually one histogram for all rows (a constant, or a scalar subquery joined in). Each thread keeps the
+// histogram it parsed last (scalar function init state) and, per chunk, only compares the row's STRUCT with it
+// field by field (rp_histogram_row_equals); it parses and validates again only when the histogram changes.
+// There is no bind-time fold: the C API's bind copies the argument expression, which fails for a scalar
+// subquery ("Cannot copy BoundSubqueryExpression").
+#include "duckdb.h"
+#include "rp_functions.h"
+#include "rp_struct.hpp"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+//! The last histogram this thread parsed, its leaf index and scratch space.
+struct LocalState {
+	std::unique_ptr<rp::Histogram> h;
+	std::unique_ptr<rp::LeafIndex> index;
+	std::vector<double> work;
+	//! The list entries of the row it was last matched on, within the current chunk.
+	duckdb_list_entry cells {0, 0}, leaves {0, 0};
+	bool matched_in_chunk = false;
+
+	void NewChunk() {
+		matched_in_chunk = false;
+	}
+	//! The histogram at `row`, parsed only when it differs from the cached one.
+	const rp::Histogram &Get(duckdb_vector hv, idx_t row) {
+		const auto cells_e = Entry(hv, 8, row), leaves_e = Entry(hv, 9, row);
+		if (matched_in_chunk && Same(cells_e, cells) && Same(leaves_e, leaves)) {
+			return *h; // same data as the previous row (a flattened constant)
+		}
+		if (!h || !rp_histogram_row_equals(hv, row, *h)) {
+			index.reset();
+			h.reset(new rp::Histogram(rp_read_histogram(hv, row)));
+			index.reset(new rp::LeafIndex(*h));
+		}
+		cells = cells_e;
+		leaves = leaves_e;
+		matched_in_chunk = true;
+		return *h;
+	}
+	static duckdb_list_entry Entry(duckdb_vector hv, idx_t field, idx_t row) {
+		return static_cast<duckdb_list_entry *>(duckdb_vector_get_data(duckdb_struct_vector_get_child(hv, field)))[row];
+	}
+	static bool Same(duckdb_list_entry a, duckdb_list_entry b) {
+		return a.offset == b.offset && a.length == b.length;
+	}
+};
+
+void Init(duckdb_init_info info) {
+	duckdb_scalar_function_init_set_state(info, new LocalState(), [](void *p) { delete static_cast<LocalState *>(p); });
+}
+
+struct Args {
+	duckdb_vector h, x;
+	duckdb_list_entry *x_entries;
+	double *x_child;
+	uint64_t *x_child_validity;
+
+	explicit Args(duckdb_data_chunk input)
+	    : h(duckdb_data_chunk_get_vector(input, 0)), x(duckdb_data_chunk_get_vector(input, 1)),
+	      x_entries(static_cast<duckdb_list_entry *>(duckdb_vector_get_data(x))),
+	      x_child(static_cast<double *>(duckdb_vector_get_data(duckdb_list_vector_get_child(x)))),
+	      x_child_validity(duckdb_vector_get_validity(duckdb_list_vector_get_child(x))) {
+	}
+	bool AnyNull(idx_t row) const {
+		if (rp_row_is_null(h, row) || rp_row_is_null(x, row)) {
+			return true;
+		}
+		const auto e = x_entries[row];
+		for (idx_t i = 0; i < e.length; i++) {
+			if (!duckdb_validity_row_is_valid(x_child_validity, e.offset + i)) {
+				return true;
+			}
+		}
+		return false;
+	}
+};
+
+void SetNull(duckdb_vector out, idx_t row) {
+	duckdb_vector_ensure_validity_writable(out);
+	duckdb_validity_set_row_invalid(duckdb_vector_get_validity(out), row);
+}
+
+void DensityRow(const Args &args, LocalState &state, idx_t row, duckdb_vector out) {
+	if (args.AnyNull(row)) {
+		SetNull(out, row);
+		return;
+	}
+	const rp::Histogram &h = state.Get(args.h, row);
+	const auto e = args.x_entries[row];
+	if (e.length != size_t(h.paving.d)) {
+		throw rp::Error("rp_density: x has " + std::to_string(e.length) + " coordinates, the histogram " +
+		                std::to_string(h.paving.d));
+	}
+	state.work.resize(2 * e.length);
+	double d;
+	if (!rp::DensityAt(h, *state.index, args.x_child + e.offset, state.work.data(), &d)) {
+		SetNull(out, row);
+		return;
+	}
+	static_cast<double *>(duckdb_vector_get_data(out))[row] = d;
+}
+
+void Density(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector output) {
+	auto &state = *static_cast<LocalState *>(duckdb_scalar_function_get_state(info));
+	state.NewChunk();
+	Args args(input);
+	try {
+		for (idx_t row = 0; row < duckdb_data_chunk_get_size(input); row++) {
+			DensityRow(args, state, row, output);
+		}
+	} catch (const rp::Error &e) {
+		duckdb_scalar_function_set_error(info, e.what());
+	}
+}
+
+} // namespace
+
+bool rp_register_density(duckdb_connection con) {
+	duckdb_scalar_function f = duckdb_create_scalar_function();
+	duckdb_scalar_function_set_name(f, "rp_density");
+	duckdb_logical_type h = rp_histogram_type();
+	duckdb_logical_type dbl = duckdb_create_logical_type(DUCKDB_TYPE_DOUBLE);
+	duckdb_logical_type list = duckdb_create_list_type(dbl);
+	duckdb_scalar_function_add_parameter(f, h);
+	duckdb_scalar_function_add_parameter(f, list);
+	duckdb_scalar_function_set_return_type(f, dbl);
+	duckdb_scalar_function_set_init(f, Init);
+	duckdb_scalar_function_set_function(f, Density);
+	const bool ok = duckdb_register_scalar_function(con, f) == DuckDBSuccess;
+	duckdb_destroy_logical_type(&h);
+	duckdb_destroy_logical_type(&list);
+	duckdb_destroy_logical_type(&dbl);
+	duckdb_destroy_scalar_function(&f);
+	return ok;
+}

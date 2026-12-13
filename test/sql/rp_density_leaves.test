@@ -1,0 +1,132 @@
+# name: test/sql/rp_density_leaves.test
+# description: rp_density and rp_leaves (M3)
+# group: [sql]
+
+require rp
+
+# Four points in [0,1], D = 3, SEB threshold 1 (rp_histogram.test): leaves 8 = [0, .125) density 4,
+# 5 = [.25, .5) density 1, 3 = [.5, 1] density 0.5; [.125, .25) holds no data
+statement ok
+CREATE TABLE h AS SELECT rp_histogram([x], [0.0], [1.0], 3, threshold := 1) AS h
+FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x);
+
+query IIIIII
+SELECT rp_density(h, [0.0]), rp_density(h, [0.1]), rp_density(h, [0.2]), rp_density(h, [0.25]),
+       rp_density(h, [0.5]), rp_density(h, [1.0])
+FROM h;
+----
+4.0	4.0	0.0	1.0	0.5	0.5
+
+# outside the root box: 0; NaN or a NULL coordinate: NULL
+query III
+SELECT rp_density(h, [1.5]), rp_density(h, ['nan'::DOUBLE]), rp_density(h, [NULL]) FROM h;
+----
+0.0	NULL	NULL
+
+# a constant histogram (folded once at bind) and a column of histograms give the same values
+query I
+SELECT list(rp_density((SELECT h FROM h), [x]) ORDER BY x) FROM (VALUES (0.0), (0.2), (0.3), (0.7)) t(x);
+----
+[4.0, 0.0, 1.0, 0.5]
+
+query I
+SELECT list(rp_density(h, [x]) ORDER BY x) FROM h, (VALUES (0.0), (0.2), (0.3), (0.7)) t(x);
+----
+[4.0, 0.0, 1.0, 0.5]
+
+# histograms that differ only in the root box, or only in the cells, are told apart row by row; with the default
+# threshold 10 each is its root alone: A [0,1] 4/(4*1) = 1; B [0,2] 4/(4*2) = 0.5; C other points 1; D = A
+query I
+WITH a AS (SELECT * FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x)), c AS (SELECT * FROM (VALUES (0.1), (0.2), (0.3), (0.4)) t(x)),
+hs AS (
+  SELECT 1 AS k, rp_histogram([x], [0.0], [1.0], 3) AS h FROM a UNION ALL
+  SELECT 2, rp_histogram([x], [0.0], [2.0], 3) FROM a UNION ALL
+  SELECT 3, rp_histogram([x], [0.0], [1.0], 3) FROM c UNION ALL
+  SELECT 4, rp_histogram([x], [0.0], [1.0], 3) FROM a)
+SELECT list(rp_density(h, [0.3]) ORDER BY k) FROM hs;
+----
+[1.0, 0.5, 1.0, 1.0]
+
+query I
+SELECT rp_density(NULL, [0.5]) IS NULL;
+----
+true
+
+statement error
+SELECT rp_density(h, [0.5, 0.5]) FROM h;
+----
+x has 2 coordinates, the histogram 1
+
+# rp_leaves: left to right, with the derived columns
+query IIIII
+SELECT * FROM rp_leaves((SELECT h FROM h));
+----
+8	3	2	0.125	4.0
+5	2	1	0.25	1.0
+3	1	1	0.5	0.5
+
+query I
+SELECT count(*) FROM rp_leaves(NULL);
+----
+0
+
+# lateral: one histogram per row
+query II
+SELECT g, count(*) FROM (SELECT x > 0.2 AS g, rp_histogram([x], [0.0], [1.0], 3, threshold := 0) AS h
+  FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x) GROUP BY g) s, rp_leaves(s.h) GROUP BY g ORDER BY g;
+----
+false	1
+true	2
+
+query I
+SELECT rp_leaf_list(h) = h.leaves FROM h;
+----
+true
+
+# --- 2D, larger: counts sum to n, densities integrate to 1, and the density of each point's leaf ---
+statement ok
+CREATE TABLE pts AS
+SELECT i, [(hash(i) % 1000003) / 1000003.0, ((hash(i * 7 + 1) % 1000003) / 1000003.0) ** 2] AS x
+FROM range(50000) r(i);
+
+statement ok
+CREATE TABLE h2 AS SELECT rp_histogram(x, [0, 0], [1, 1], 30, threshold := 40) AS h FROM pts;
+
+query III
+SELECT sum(count) = 50000, abs(sum(density * volume) - 1) < 1e-9, bool_and(count <= 40 OR depth = 30)
+FROM rp_leaves((SELECT h FROM h2));
+----
+true	true	true
+
+# rp_density at each data point equals count / (n * volume) of the leaf holding it, so summing
+# rp_density / (leaf count) * volume over the points gives sum over leaves of density * volume = 1
+statement ok
+CREATE TABLE leaves AS SELECT * FROM rp_leaves((SELECT h FROM h2));
+
+query I
+SELECT abs(sum(rp_density((SELECT h FROM h2), x) * l.volume / l.count) - 1) < 1e-9
+FROM pts, (SELECT DISTINCT depth FROM leaves) d, leaves l
+WHERE l.depth = d.depth AND rp_cell(x, [0, 0], [1, 1], 30) >> (30 - d.depth)::UHUGEINT = l.label;
+----
+true
+
+# no data point has density 0
+query I
+SELECT min(rp_density((SELECT h FROM h2), x)) > 0 FROM pts;
+----
+true
+
+# a malformed histogram STRUCT is rejected by both
+statement error
+SELECT * FROM rp_leaves({'dim': 1, 'max_depth': 1, 'lo': [0.0], 'hi': [1.0], 'priority': 'seb', 'threshold': 10.0,
+                         'n': 3, 'n_skipped': 0, 'cells': [{'label': 2::UHUGEINT, 'count': 2}],
+                         'leaves': [{'label': 2::UHUGEINT, 'depth': 1, 'count': 2, 'volume': 0.5, 'density': 2.0}]});
+----
+do not sum to n
+
+statement error
+SELECT rp_density({'dim': 1, 'max_depth': 1, 'lo': [0.0], 'hi': [1.0], 'priority': 'seb', 'threshold': 10.0,
+                   'n': 2, 'n_skipped': 0, 'cells': [{'label': 2::UHUGEINT, 'count': 2}],
+                   'leaves': [{'label': 3::UHUGEINT, 'depth': 1, 'count': 2, 'volume': 0.5, 'density': 2.0}]}, [0.5]);
+----
+leaves do not partition the cells

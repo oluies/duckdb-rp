@@ -121,20 +121,11 @@ Label ReadLabel(Reader &r) {
 	return l;
 }
 
-//! Sorted, strictly increasing, all at depth D, counts > 0, summing to n.
-std::vector<Cell> ReadCells(Reader &r, int depth, uint64_t n) {
+std::vector<Cell> ReadCells(Reader &r) {
 	std::vector<Cell> cells(r.Count(kEntrySize));
-	uint64_t sum = 0;
-	for (size_t i = 0; i < cells.size(); i++) {
-		cells[i].label = ReadLabel(r);
-		cells[i].count = r.U64();
-		if (cells[i].label.Depth() != depth || cells[i].count == 0 || (i && !(cells[i - 1].label < cells[i].label))) {
-			throw Error("rp: blob cells must be distinct, sorted, at depth D and non-empty");
-		}
-		sum += cells[i].count;
-	}
-	if (sum != n) {
-		throw Error("rp: blob cell counts do not sum to n");
+	for (auto &c : cells) {
+		c.label = ReadLabel(r);
+		c.count = r.U64();
 	}
 	return cells;
 }
@@ -144,9 +135,6 @@ std::vector<Leaf> ReadLeaves(Reader &r) {
 	for (auto &leaf : leaves) {
 		leaf.label = ReadLabel(r);
 		leaf.count = r.U64();
-		if (leaf.label.hi == 0 && leaf.label.lo == 0) {
-			throw Error("rp: blob leaf label 0 is not a node");
-		}
 	}
 	return leaves;
 }
@@ -221,12 +209,12 @@ Histogram Deserialize(const uint8_t *data, size_t size) {
 	h.params = hd.params;
 	h.n = hd.n;
 	h.skipped = hd.skipped;
-	h.cells = ReadCells(r, int(hd.depth), hd.n);
+	h.cells = ReadCells(r);
 	h.leaves = ReadLeaves(r);
 	if (!r.AtEnd()) {
 		throw Error("rp: blob has trailing bytes");
 	}
-	CheckLeaves(h.cells, h.leaves, h.paving.depth);
+	Validate(h);
 	return h;
 }
 

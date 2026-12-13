@@ -36,6 +36,8 @@ struct Label {
 	}
 	//! The ancestor k levels up (n >> k), 0 <= k <= 127.
 	Label Ancestor(int k) const;
+	//! n << k (0 <= k <= 127); the leftmost descendant k levels down.
+	Label Shl(int k) const;
 	//! Index of the most significant bit; labels are >= 1.
 	int Depth() const;
 	bool operator==(const Label &o) const {
