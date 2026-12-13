@@ -349,6 +349,12 @@ void TestCorruption() {
 	auto big = rp::MakeHistogram(Paving::Make(&lo1, &hi1, 1, 0), P(Priority::SEB, 1),
 	                             {Cell {Label::Root(), uint64_t(1) << 63}}, 0);
 	CHECK_THROWS(rp::MergeHistograms(big, big));
+	// F2: a label-0 leaf after a valid one at D = 127 is rejected, not shifted by 64 bits (UBSan aborts otherwise)
+	Label deep = Label::Root();
+	for (int i = 0; i < 127; i++) {
+		deep = deep.Child(0);
+	}
+	CHECK_THROWS(rp::CheckLeaves({Cell {deep, 1}}, {Leaf {deep, 1}, Leaf {Label {0, 0}, 1}}, 127));
 }
 
 } // namespace

@@ -154,10 +154,14 @@ static Label LastDescendant(const Label &l, int max_depth) {
 	return Label {start.hi | ones.hi, start.lo | ones.lo};
 }
 
-static size_t ConsumeLeaf(const std::vector<Cell> &cells, size_t i, const Leaf &leaf, int max_depth) {
+//! A leaf must be a node (label >= 1) no deeper than D, holding points.
+static void CheckLeaf(const Leaf &leaf, int max_depth) {
 	if ((leaf.label.hi == 0 && leaf.label.lo == 0) || leaf.Depth() > max_depth || leaf.count == 0) {
-		throw Error("rp: invalid leaf (deeper than D or empty)");
+		throw Error("rp: invalid leaf (label 0, deeper than D, or empty)");
 	}
+}
+
+static size_t ConsumeLeaf(const std::vector<Cell> &cells, size_t i, const Leaf &leaf, int max_depth) {
 	uint64_t sum = 0;
 	for (; i < cells.size() && Covers(leaf, cells[i], max_depth); i++) {
 		sum = AddCounts(sum, cells[i].count);
@@ -173,7 +177,8 @@ void CheckLeaves(const std::vector<Cell> &cells, const std::vector<Leaf> &leaves
 	// start after the previous one ends, or leaves could overlap (a leaf and its ancestor) and still add up
 	size_t i = 0;
 	for (size_t j = 0; j < leaves.size(); j++) {
-		if (j && leaves[j].Depth() <= max_depth && leaves[j - 1].Depth() <= max_depth &&
+		CheckLeaf(leaves[j], max_depth); // before any range is computed from its label
+		if (j &&
 		    !(LastDescendant(leaves[j - 1].label, max_depth) < leaves[j].label.Shl(max_depth - leaves[j].Depth()))) {
 			throw Error("rp: leaves overlap or are out of order");
 		}

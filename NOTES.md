@@ -332,6 +332,12 @@ targets, the CRAP gate) and none of its numerics. Deviations are recorded here a
    count, volume, density)[])`. The tree functions take that STRUCT. The BLOB (`rp_to_blob`/`rp_from_blob`/
    `rp_merge_states`) stores the cells and leaves, so it round-trips exactly and merges exactly.
 
+5. **Rows but no point in the box give `n = 0`, not NULL** (2026-12-13, after the Ephyra hunt's F1).
+   `rp_histogram` (and `rp_histogram_stream`) return NULL only for no rows, or only NULL rows, as `sum()` of
+   nothing does. Rows that all fall outside the box give a histogram with `n = 0`, no cells and no leaves, which
+   keeps `n_skipped`. Before, such a part's NULL dropped its `n_skipped` from `rp_merge_states`, contradicting
+   "histograms of separate data sets merge exactly".
+
 ## 11. Later references: SparksInTheDark and SparkDensityTree-examples
 
 - **SparksInTheDark** (https://github.com/gallenaxel/SparksInTheDark, Apache-2.0, `c0a1837`). It is the

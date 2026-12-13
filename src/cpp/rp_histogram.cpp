@@ -196,7 +196,9 @@ void Finalize(Vector &state_vector, AggregateFinalizeInputData &finalize, Vector
 	auto out = reinterpret_cast<duckdb_vector>(&result);
 	for (idx_t i = 0; i < count; i++) {
 		auto *counts = states[i].GetValue()->counts;
-		if (!counts || counts->counts.empty()) { // no point in the box: NULL, as sum() of nothing
+		// no non-NULL row: NULL, as sum() of nothing. Rows with no point in the box give n = 0, keeping n_skipped,
+		// so that merges count every skipped row
+		if (!counts) {
 			rp_write_histogram_null(out, offset + i);
 			continue;
 		}

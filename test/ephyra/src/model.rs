@@ -1,0 +1,206 @@
+//! An independent model of rp, written from NOTES.md (Sections 1-6, Decisions 1-4) and the docs page
+//! "rp explained", not from the C++. Deliberately naive: clarity over speed.
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Prio {
+    Seb,
+    Spc,
+}
+
+impl Prio {
+    pub fn sql(self) -> &'static str {
+        match self {
+            Prio::Seb => "seb",
+            Prio::Spc => "spc",
+        }
+    }
+}
+
+/// The axis split at each depth: the first widest side, its width halved after each split.
+pub fn split_order(lo: &[f64], hi: &[f64], depth: u32) -> Vec<usize> {
+    let mut w: Vec<f64> = lo.iter().zip(hi).map(|(l, h)| h - l).collect();
+    (0..depth)
+        .map(|_| {
+            let mut a = 0;
+            for j in 1..w.len() {
+                if w[a] < w[j] {
+                    a = j; // strict: ties keep the lowest index
+                }
+            }
+            w[a] /= 2.0;
+            a
+        })
+        .collect()
+}
+
+/// The depth-`depth` label of x, or None if x is outside the closed root box or has a NaN coordinate.
+pub fn cell(x: &[f64], lo: &[f64], hi: &[f64], depth: u32) -> Option<u128> {
+    if x.iter().zip(lo.iter().zip(hi)).any(|(c, (l, h))| !(*c >= *l && *c <= *h)) {
+        return None;
+    }
+    let (mut low, mut high, mut label) = (lo.to_vec(), hi.to_vec(), 1u128);
+    for a in split_order(lo, hi, depth) {
+        let mid = (low[a] + high[a]) / 2.0;
+        let right = x[a] >= mid;
+        if right {
+            low[a] = mid;
+        } else {
+            high[a] = mid;
+        }
+        label = 2 * label + right as u128;
+    }
+    Some(label)
+}
+
+pub fn depth_of(label: u128) -> u32 {
+    127 - label.leading_zeros()
+}
+
+pub fn root_volume(lo: &[f64], hi: &[f64]) -> f64 {
+    lo.iter().zip(hi).map(|(l, h)| h - l).product()
+}
+
+pub fn volume(root: f64, label: u128) -> f64 {
+    root * 0.5f64.powi(depth_of(label) as i32)
+}
+
+pub fn density(count: u64, n: u64, vol: f64) -> f64 {
+    (count as f64 / n as f64) / vol
+}
+
+fn should_split(prio: Prio, t: f64, c: u64, n: u64, k: u32) -> bool {
+    match prio {
+        Prio::Seb => c as f64 > t,
+        Prio::Spc => c > n - c || (1.0 - c as f64 / n as f64) * 0.5f64.powi(k as i32) > t,
+    }
+}
+
+/// The threshold tree's leaves (label, count), left to right, from the depth-D cells.
+pub fn build_leaves(cells: &BTreeMap<u128, u64>, depth: u32, prio: Prio, t: f64) -> Vec<(u128, u64)> {
+    let n: u64 = cells.values().sum();
+    fn go(node: u128, k: u32, members: &[(u128, u64)], depth: u32, n: u64, prio: Prio, t: f64, out: &mut Vec<(u128, u64)>) {
+        let c: u64 = members.iter().map(|m| m.1).sum();
+        if k == depth || !should_split(prio, t, c, n, k) {
+            out.push((node, c));
+            return;
+        }
+        let shift = depth - k - 1;
+        let (l, r): (Vec<_>, Vec<_>) = members.iter().partition(|(lab, _)| (lab >> shift) & 1 == 0);
+        if !l.is_empty() {
+            go(2 * node, k + 1, &l, depth, n, prio, t, out);
+        }
+        if !r.is_empty() {
+            go(2 * node + 1, k + 1, &r, depth, n, prio, t, out);
+        }
+    }
+    let members: Vec<(u128, u64)> = cells.iter().map(|(a, b)| (*a, *b)).collect();
+    let mut out = Vec::new();
+    if !members.is_empty() {
+        go(1, 0, &members, depth, n, prio, t, &mut out);
+    }
+    out
+}
+
+#[derive(Clone, Debug)]
+pub struct Step {
+    pub n_leaves: usize,
+    pub loglik: f64,
+    pub loocv: Option<f64>,
+    /// Sums of the terms' magnitudes: an incremental sum (as rp keeps) is exact only to about
+    /// epsilon times the largest terms it has carried, so tolerances scale with these.
+    pub ll_mag: f64,
+    pub loo_mag: f64,
+    pub leaves: Vec<(u128, u64)>, // left to right
+}
+
+fn start(l: u128, depth: u32) -> u128 {
+    l << (depth - depth_of(l))
+}
+
+fn magnitudes(leaves: &BTreeMap<u128, u64>, n: u64, root: f64) -> (f64, f64) {
+    let nf = n as f64;
+    leaves.iter().fold((0.0, 0.0), |(a, b), (l, c)| {
+        let (c, v) = (*c as f64, volume(root, *l));
+        (a + (c * (c.ln() - nf.ln() - v.ln())).abs(), b + (c / nf) * (c / nf) / v + 2.0 * (c / nf) * (c / nf) / v)
+    })
+}
+
+fn scores(leaves: &BTreeMap<u128, u64>, n: u64, root: f64) -> (f64, Option<f64>) {
+    let nf = n as f64;
+    let ll = leaves.iter().map(|(l, c)| *c as f64 * ((*c as f64).ln() - nf.ln() - volume(root, *l).ln())).sum();
+    let loo = (n >= 2).then(|| {
+        leaves
+            .iter()
+            .map(|(l, c)| {
+                let (c, v) = (*c as f64, volume(root, *l));
+                let share = c / nf;
+                share * share / v - 2.0 * share * ((c - 1.0) / (nf - 1.0)) / v
+            })
+            .sum()
+    });
+    (ll, loo)
+}
+
+fn under(p: u128, l: u128) -> bool {
+    depth_of(l) >= depth_of(p) && l >> (depth_of(l) - depth_of(p)) == p
+}
+
+fn is_cherry(p: u128, leaves: &BTreeMap<u128, u64>) -> bool {
+    !leaves.contains_key(&p)
+        && [2 * p, 2 * p + 1].iter().all(|c| leaves.contains_key(c) || !leaves.keys().any(|l| under(*c, *l)))
+}
+
+fn priority(prio: Prio, c: u64, n: u64, k: u32) -> f64 {
+    match prio {
+        Prio::Seb => c as f64,
+        Prio::Spc => (1.0 - c as f64 / n as f64) * 0.5f64.powi(k as i32),
+    }
+}
+
+/// The coarsening path from `leaves` to the root: the cherry of least priority merged first, ties by label.
+pub fn path(leaves: &[(u128, u64)], n: u64, depth: u32, root: f64, prio: Prio) -> Vec<Step> {
+    let mut cur: BTreeMap<u128, u64> = leaves.iter().cloned().collect();
+    let snapshot = |cur: &BTreeMap<u128, u64>| {
+        let (loglik, loocv) = scores(cur, n, root);
+        let (ll_mag, loo_mag) = magnitudes(cur, n, root);
+        let mut ls: Vec<(u128, u64)> = cur.iter().map(|(a, b)| (*a, *b)).collect();
+        ls.sort_by_key(|(l, _)| start(*l, depth));
+        Step { n_leaves: cur.len(), loglik, loocv, ll_mag, loo_mag, leaves: ls }
+    };
+    let mut out = vec![snapshot(&cur)];
+    loop {
+        let cherries: Vec<u128> = {
+            let mut v: Vec<u128> = cur.keys().filter(|l| **l > 1).map(|l| l >> 1).filter(|p| is_cherry(*p, &cur)).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        if cherries.is_empty() {
+            break;
+        }
+        let count = |p: u128, cur: &BTreeMap<u128, u64>| cur.get(&(2 * p)).copied().unwrap_or(0) + cur.get(&(2 * p + 1)).copied().unwrap_or(0);
+        let p = *cherries
+            .iter()
+            .min_by(|a, b| {
+                let (pa, pb) = (priority(prio, count(**a, &cur), n, depth_of(**a)), priority(prio, count(**b, &cur), n, depth_of(**b)));
+                pa.partial_cmp(&pb).unwrap().then(a.cmp(b))
+            })
+            .unwrap();
+        let c = count(p, &cur);
+        cur.remove(&(2 * p));
+        cur.remove(&(2 * p + 1));
+        cur.insert(p, c);
+        out.push(snapshot(&cur));
+    }
+    out
+}
+
+/// The score a selection method maximises (LOO is minimised: its negation), None when undefined.
+pub fn score(s: &Step, penalised: bool, tau: f64) -> Option<f64> {
+    if penalised {
+        Some(s.loglik - s.n_leaves as f64 / tau)
+    } else {
+        s.loocv.map(|j| -j)
+    }
+}

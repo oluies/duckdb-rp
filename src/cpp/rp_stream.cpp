@@ -9,11 +9,11 @@
 // tree build. The query must return one column of points; NULL points are left out, NULL labels are n_skipped.
 //
 // C++ API (NOTES.md, Section 10): running a query from inside a function needs a Connection on the caller's
-// database; the C API's table functions cannot reach one. The query runs on a connection of its own, so it sees
-// committed tables, not the caller's temporary tables or uncommitted changes.
+// database; the C API's table functions cannot reach one. The query runs on an internal connection of the
+// caller's (Connection::CreateInternal), so the caller's interrupts stop it; it has its own transaction, so it
+// sees committed tables, not the caller's temporary tables or uncommitted changes.
 #include "duckdb.h"
 #include "duckdb.hpp"
-#include "duckdb/common/enums/query_result_state.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
@@ -127,36 +127,22 @@ void AddChunk(DataChunk &chunk, vector<rp::Cell> &cells, uint64_t &skipped) {
 	}
 }
 
-//! Stops the counting query when the caller's query was interrupted.
-void CheckInterrupt(ClientContext &caller, Connection &con) {
+//! An interrupted counting query becomes the caller's interrupt, any other failure an error naming the function.
+void ThrowIfFailed(ClientContext &caller, QueryResult &result) {
+	if (!result.HasError()) {
+		return;
+	}
 	if (caller.IsInterrupted()) {
-		con.Interrupt();
 		throw InterruptException();
 	}
-}
-
-//! Whether nothing is left for this thread to run before the rows are fetched.
-bool Settled(QueryResultState state) {
-	return state == QueryResultState::FINISHED || state == QueryResultState::EXECUTION_ERROR ||
-	       state == QueryResultState::READY;
-}
-
-//! Runs the query to completion task by task, so that an interrupt of the caller's query stops it: the counting
-//! connection is independent (DuckDB 2.0.1 has no caller-linked connections), so it is interrupted explicitly.
-void Drive(ClientContext &caller, Connection &con, QueryResult &result) {
-	result.Materialize();
-	for (auto state = QueryResultState::NOT_READY; !Settled(state);) {
-		CheckInterrupt(caller, con);
-		state = result.ExecuteTask();
-		if (state == QueryResultState::BLOCKED || state == QueryResultState::NO_TASKS_AVAILABLE) {
-			result.WaitForTask();
-		}
-	}
+	throw InvalidInputException("rp_histogram_stream: %s", result.GetError());
 }
 
 //! Runs the counting query on its own connection; the result arrives sorted by label.
 rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
-	Connection con(*context.db);
+	// an internal connection of the caller's: it runs its own transaction, but the caller's interrupts and deadline
+	// reach it (Execute blocks until the counting is done, so the query itself has to see them)
+	auto con = Connection::CreateInternal(context);
 	CheckOneColumn(con, bind.query);
 	auto prepared = con.Prepare(CountQuery(bind.query));
 	if (prepared->HasError()) {
@@ -164,19 +150,16 @@ rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
 	}
 	vector<Value> values {bind.lo, bind.hi, Value::INTEGER(bind.paving.depth)};
 	auto result = prepared->Execute(values);
-	Drive(context, con, *result);
+	ThrowIfFailed(context, *result);
 	vector<rp::Cell> cells;
 	uint64_t skipped = 0;
 	for (auto chunk = result->Fetch(); chunk && chunk->size() > 0; chunk = result->Fetch()) {
 		if (context.IsInterrupted()) {
-			con.Interrupt();
 			throw InterruptException();
 		}
 		AddChunk(*chunk, cells, skipped);
 	}
-	if (result->HasError()) {
-		throw InvalidInputException("rp_histogram_stream: %s", result->GetError());
-	}
+	ThrowIfFailed(context, *result);
 	rp::Interrupted interrupted = [&context]() {
 		return context.IsInterrupted();
 	};
@@ -196,7 +179,7 @@ void Scan(ClientContext &context, TableFunctionInput &input, DataChunk &output) 
 	state.done = true;
 	const auto h = Count(context, input.bind_data->Cast<StreamBind>());
 	auto out = reinterpret_cast<duckdb_vector>(&output.data[0]);
-	if (h.n == 0) {
+	if (h.n == 0 && h.skipped == 0) { // no rows: NULL, as the aggregate
 		rp_write_histogram_null(out, 0);
 	} else {
 		rp_write_histogram(out, 0, h);

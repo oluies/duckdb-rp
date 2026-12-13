@@ -70,3 +70,20 @@ statement error
 SELECT rp_merge_states(b, '\x00'::BLOB) FROM whole;
 ----
 truncated
+
+# a part whose rows all fall outside the box keeps its n_skipped in the merge (test/ephyra NOTES.md F1)
+statement ok
+CREATE TABLE two AS SELECT * FROM (VALUES (0, [1.5]), (1, [0.5])) t(i, x);
+
+query II
+SELECT h.n, h.n_skipped FROM (SELECT rp_histogram(x, [0.0], [1.0], 3) AS h FROM two);
+----
+1	1
+
+query II
+SELECT h.n, h.n_skipped FROM (
+  SELECT rp_from_blob(rp_merge_states(
+    (SELECT rp_to_blob(rp_histogram(x, [0.0], [1.0], 3)) FROM two WHERE i = 0),
+    (SELECT rp_to_blob(rp_histogram(x, [0.0], [1.0], 3)) FROM two WHERE i = 1))) AS h);
+----
+1	1

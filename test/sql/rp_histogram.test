@@ -51,16 +51,31 @@ SELECT h.n, h.n_skipped FROM (
 ----
 2	3
 
-# no point in the box: NULL
-query I
-SELECT rp_histogram([x], [0.0], [1.0], 3) IS NULL FROM (VALUES (2.0), (3.0)) t(x);
+# rows, but no point in the box: a histogram with n = 0 and no cells or leaves, keeping n_skipped (so that merges
+# count every skipped row, test/ephyra NOTES.md F1)
+query IIII
+SELECT h.n, h.n_skipped, len(h.cells), len(h.leaves) FROM (SELECT rp_histogram([x], [0.0], [1.0], 3) AS h FROM (VALUES (2.0), (3.0)) t(x));
 ----
-true
+0	2	0	0
 
+# no rows, or only NULL rows: NULL, as sum() of nothing
 query I
 SELECT rp_histogram([x], [0.0], [1.0], 3) IS NULL FROM four WHERE x > 5;
 ----
 true
+
+query I
+SELECT rp_histogram(x, [0.0], [1.0], 3) IS NULL FROM (VALUES (NULL::DOUBLE[])) t(x);
+----
+true
+
+# an empty histogram works with the rest: density 0, a one-state path with no leaves, a round trip
+query IIII
+SELECT rp_density(h, [0.5]), (SELECT count(*) FROM rp_coarsening_path(h)), len((rp_select(h)).leaves),
+       rp_from_blob(rp_to_blob(h)) = h
+FROM (SELECT rp_histogram([x], [0.0], [1.0], 3) AS h FROM (VALUES (2.0)) t(x));
+----
+0.0	1	0	true
 
 # fixed-size arrays and FLOAT lists are accepted
 query I

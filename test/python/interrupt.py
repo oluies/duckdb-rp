@@ -61,6 +61,15 @@ CASES = [
         setup=f"CREATE TABLE p AS {points(6_000_000, 10)}",  # large enough to outlast 3 x delay on a 4-core runner
         query=f"SELECT h.n FROM rp_histogram_stream('SELECT x FROM p', {box(10, 0.0)}, {box(10, 1.0)}, 100, threshold := 0)",
     ),
+    Case(
+        name="rp_histogram_stream, while DuckDB counts",
+        threads=8,
+        setup="SELECT 1",
+        # 150M generated rows, 16 cells: nearly all the time is the counting GROUP BY on the stream's own
+        # connection, which must stop with the caller's query (F3, test/ephyra/NOTES.md)
+        query="SELECT h.n FROM rp_histogram_stream('SELECT [(hash(i, 0) % 1000003) / 1000003.0, "
+        "(hash(i, 1) % 1000003) / 1000003.0] AS x FROM range(150000000) r(i)', [0.0, 0.0], [1.0, 1.0], 4)",
+    ),
 ]
 
 

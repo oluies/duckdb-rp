@@ -28,8 +28,20 @@ SELECT h.n, h.n_skipped FROM rp_histogram_stream(
 ----
 2	2
 
+# no point in the box: n = 0 with the skipped rows, as the aggregate; no rows at all: NULL
+query II
+SELECT h.n, h.n_skipped FROM rp_histogram_stream('SELECT [2.0] FROM range(3)', [0.0], [1.0], 3);
+----
+0	3
+
 query I
-SELECT h IS NULL FROM rp_histogram_stream('SELECT [2.0] FROM range(3)', [0.0], [1.0], 3);
+SELECT h IS NULL FROM rp_histogram_stream('SELECT [0.5] FROM range(0)', [0.0], [1.0], 3);
+----
+true
+
+query I
+SELECT (SELECT rp_to_blob(h) FROM rp_histogram_stream('SELECT [2.0] FROM range(3)', [0.0], [1.0], 3))
+     = (SELECT rp_to_blob(rp_histogram([2.0], [0.0], [1.0], 3)) FROM range(3));
 ----
 true
 

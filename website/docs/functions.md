@@ -29,7 +29,8 @@ dimension mismatch, a box with `lo >= hi`, or D outside 0..127.
 `rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL)`: the aggregate. `priority` is `'seb'` (split
 while count > threshold, default 10) or `'spc'` (split while count > n/2 or
 (1 - count/n) · vol/root_vol > threshold, default 0.001). `lo`, `hi`, `D`, `priority` and `threshold` must be
-constants. It returns NULL when no point falls in the box.
+constants. It returns NULL for no rows (or only NULL rows). Rows that all fall outside the box give a histogram
+with `n = 0`, no cells and no leaves, which keeps `n_skipped`, so merges count every skipped row.
 
 ## rp_histogram_stream
 
