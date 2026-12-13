@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <iterator>
 
 namespace rp {
 
@@ -255,19 +256,21 @@ bool DensityAt(const Histogram &h, const LeafIndex &index, const double *x, doub
 
 //! Two sorted cell lists merged, counts added on equal labels.
 static std::vector<Cell> MergeCells(const std::vector<Cell> &a, const std::vector<Cell> &b) {
-	// both are sorted and distinct, so after a merge equal labels are neighbours, at most two of them
-	std::vector<Cell> all(a.size() + b.size());
-	std::merge(a.begin(), a.end(), b.begin(), b.end(), all.begin(),
-	           [](const Cell &x, const Cell &y) { return x.label < y.label; });
+	// both are sorted and distinct: merge straight into the result, then add the counts of equal neighbours (at
+	// most two per label) in place, so only one list of cells is ever held
 	std::vector<Cell> out;
-	out.reserve(all.size());
-	for (const Cell &c : all) {
-		if (!out.empty() && out.back().label == c.label) {
-			out.back().count = AddCounts(out.back().count, c.count);
+	out.reserve(a.size() + b.size());
+	std::merge(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(out),
+	           [](const Cell &x, const Cell &y) { return x.label < y.label; });
+	size_t w = 0;
+	for (size_t r = 0; r < out.size(); r++) {
+		if (w > 0 && out[w - 1].label == out[r].label) {
+			out[w - 1].count = AddCounts(out[w - 1].count, out[r].count);
 		} else {
-			out.push_back(c);
+			out[w++] = out[r];
 		}
 	}
+	out.resize(w);
 	return out;
 }
 
