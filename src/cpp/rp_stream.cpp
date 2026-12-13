@@ -9,11 +9,13 @@
 // tree build. The query must return one column of points; NULL points are left out, NULL labels are n_skipped.
 //
 // C++ API (NOTES.md, Section 10): running a query from inside a function needs a Connection on the caller's
-// database; the C API's table functions cannot reach one. The query runs on an internal connection of the
-// caller's (Connection::CreateInternal), so the caller's interrupts stop it; it has its own transaction, so it
-// sees committed tables, not the caller's temporary tables or uncommitted changes.
+// database; the C API's table functions cannot reach one. The query runs on an internal connection with its own
+// transaction, so it sees committed tables, not the caller's temporary tables or uncommitted changes. It is
+// submitted and driven task by task on the caller's thread, which checks the caller's interrupt and
+// max_execution_time deadline between tasks, so either stops the counting on every supported DuckDB version.
 #include "duckdb.h"
 #include "duckdb.hpp"
+#include "duckdb/common/enums/query_result_state.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/function/table_function.hpp"
 #include "duckdb/main/client_context.hpp"
@@ -127,8 +129,8 @@ void AddChunk(DataChunk &chunk, vector<rp::Cell> &cells, uint64_t &skipped) {
 	}
 }
 
-//! An interrupted counting query (the caller's interrupt, or its max_execution_time deadline, both of which reach
-//! the internal connection) is rethrown as it is; any other failure becomes an error naming the function.
+//! An interrupted counting query (on 2.0.1+ the caller's interrupt and deadline also reach the query itself) is
+//! rethrown as it is; any other failure becomes an error naming the function.
 void ThrowIfFailed(QueryResult &result) {
 	if (!result.HasError()) {
 		return;
@@ -152,17 +154,35 @@ auto InternalConnection(CONTEXT &context, Preferred) -> decltype(Connection::Cre
 	return Connection::CreateInternal(context);
 }
 
-//! DuckDB 2.0.0 has only CreateInternal(DatabaseInstance &): the query does not see the caller's interrupts, which
-//! are then checked between the fetched chunks only.
+//! DuckDB 2.0.0 has only CreateInternal(DatabaseInstance &): the query itself does not see the caller's interrupts;
+//! RunToEnd checks them between tasks.
 template <class CONTEXT>
 Connection InternalConnection(CONTEXT &context, Fallback) {
 	return Connection::CreateInternal(*context.db);
 }
 
+//! Runs a submitted query to its end one task at a time, checking the caller's interrupt and deadline (which
+//! throw InterruptException) between tasks; a blocking Execute would not return until the counting is done.
+void RunToEnd(ClientContext &context, Connection &con, QueryResult &result) {
+	result.Materialize();
+	auto state = QueryResultState::NOT_READY;
+	while (!IsTerminal(state = result.ExecuteTask())) {
+		try {
+			context.BlockingInterruptCheck();
+		} catch (...) {
+			// the tasks still running on other threads check only their own connection's interrupt
+			con.Interrupt();
+			throw;
+		}
+		if (state != QueryResultState::NOT_READY) {
+			// the remaining tasks run on other threads: a bounded wait, woken when a task completes
+			result.WaitForTask();
+		}
+	}
+}
+
 //! Runs the counting query on its own connection; the result arrives sorted by label.
 rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
-	// an internal connection of the caller's: it runs its own transaction, but the caller's interrupts and deadline
-	// reach it (Execute blocks until the counting is done, so the query itself has to see them)
 	auto con = InternalConnection(context, Preferred {});
 	CheckOneColumn(con, bind.query);
 	auto prepared = con.Prepare(CountQuery(bind.query));
@@ -170,19 +190,20 @@ rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
 		throw InvalidInputException("rp_histogram_stream: %s", prepared->GetError());
 	}
 	vector<Value> values {bind.lo, bind.hi, Value::INTEGER(bind.paving.depth)};
-	auto result = prepared->Execute(values);
+	auto result = prepared->Submit(values);
+	RunToEnd(context, con, *result);
 	ThrowIfFailed(*result);
 	vector<rp::Cell> cells;
 	uint64_t skipped = 0;
 	for (auto chunk = result->Fetch(); chunk && chunk->size() > 0; chunk = result->Fetch()) {
-		if (context.IsInterrupted()) {
-			throw InterruptException();
-		}
+		context.BlockingInterruptCheck();
 		AddChunk(*chunk, cells, skipped);
 	}
 	ThrowIfFailed(*result);
+	// throws the caller's InterruptException (interrupt or deadline) through the core, which catches nothing
 	rp::Interrupted interrupted = [&context]() {
-		return context.IsInterrupted();
+		context.BlockingInterruptCheck();
+		return false;
 	};
 	try {
 		return rp::MakeHistogram(bind.paving, bind.params, std::move(cells), skipped, interrupted);
