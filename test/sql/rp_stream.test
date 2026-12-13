@@ -108,3 +108,16 @@ RESET memory_limit;
 
 statement ok
 RESET threads;
+
+# the caller's max_execution_time reaches the counting query (Connection::CreateInternal), and a timeout there is
+# the caller's INTERRUPT error, not an Invalid Input error wrapping it
+statement ok
+SET max_execution_time = 300;
+
+statement error
+SELECT h.n FROM rp_histogram_stream('SELECT [(hash(i, 0) % 1000003) / 1000003.0, (hash(i, 1) % 1000003) / 1000003.0] AS x FROM range(150000000) r(i)', [0.0, 0.0], [1.0, 1.0], 4);
+----
+<REGEX>:^INTERRUPT Error: Query exceeded maximum execution time.*
+
+statement ok
+RESET max_execution_time;

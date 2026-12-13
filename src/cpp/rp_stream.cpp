@@ -127,13 +127,14 @@ void AddChunk(DataChunk &chunk, vector<rp::Cell> &cells, uint64_t &skipped) {
 	}
 }
 
-//! An interrupted counting query becomes the caller's interrupt, any other failure an error naming the function.
-void ThrowIfFailed(ClientContext &caller, QueryResult &result) {
+//! An interrupted counting query (the caller's interrupt, or its max_execution_time deadline, both of which reach
+//! the internal connection) is rethrown as it is; any other failure becomes an error naming the function.
+void ThrowIfFailed(QueryResult &result) {
 	if (!result.HasError()) {
 		return;
 	}
-	if (caller.IsInterrupted()) {
-		throw InterruptException();
+	if (result.GetErrorType() == ExceptionType::INTERRUPT) {
+		result.ThrowError();
 	}
 	throw InvalidInputException("rp_histogram_stream: %s", result.GetError());
 }
@@ -150,7 +151,7 @@ rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
 	}
 	vector<Value> values {bind.lo, bind.hi, Value::INTEGER(bind.paving.depth)};
 	auto result = prepared->Execute(values);
-	ThrowIfFailed(context, *result);
+	ThrowIfFailed(*result);
 	vector<rp::Cell> cells;
 	uint64_t skipped = 0;
 	for (auto chunk = result->Fetch(); chunk && chunk->size() > 0; chunk = result->Fetch()) {
@@ -159,7 +160,7 @@ rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
 		}
 		AddChunk(*chunk, cells, skipped);
 	}
-	ThrowIfFailed(context, *result);
+	ThrowIfFailed(*result);
 	rp::Interrupted interrupted = [&context]() {
 		return context.IsInterrupted();
 	};
