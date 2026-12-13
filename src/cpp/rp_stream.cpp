@@ -139,11 +139,31 @@ void ThrowIfFailed(QueryResult &result) {
 	throw InvalidInputException("rp_histogram_stream: %s", result.GetError());
 }
 
+//! Overload priority for InternalConnection: the first viable overload wins.
+struct Preferred {};
+struct Fallback {
+	Fallback(Preferred) { // NOLINT(google-explicit-constructor): the conversion ranks the overloads
+	}
+};
+
+//! DuckDB 2.0.1+: an internal connection of the caller's, so its interrupts and deadline reach the query.
+template <class CONTEXT>
+auto InternalConnection(CONTEXT &context, Preferred) -> decltype(Connection::CreateInternal(context)) {
+	return Connection::CreateInternal(context);
+}
+
+//! DuckDB 2.0.0 has only CreateInternal(DatabaseInstance &): the query does not see the caller's interrupts, which
+//! are then checked between the fetched chunks only.
+template <class CONTEXT>
+Connection InternalConnection(CONTEXT &context, Fallback) {
+	return Connection::CreateInternal(*context.db);
+}
+
 //! Runs the counting query on its own connection; the result arrives sorted by label.
 rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
 	// an internal connection of the caller's: it runs its own transaction, but the caller's interrupts and deadline
 	// reach it (Execute blocks until the counting is done, so the query itself has to see them)
-	auto con = Connection::CreateInternal(context);
+	auto con = InternalConnection(context, Preferred {});
 	CheckOneColumn(con, bind.query);
 	auto prepared = con.Prepare(CountQuery(bind.query));
 	if (prepared->HasError()) {

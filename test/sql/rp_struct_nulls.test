@@ -1,9 +1,11 @@
 # name: test/sql/rp_struct_nulls.test
-# description: malformed histogram STRUCTs (NULL fields, NULL entries, bad counts) are rejected with a message naming the
-#   field, by the reader (rp_to_blob) and after rp_density's per-thread cache compared them with a valid histogram
-#   (TRY: a valid histogram, then the malformed one, gives [density, NULL]). Both rows go into one small table
-#   first, so that one scan chunk, and one thread's cache, sees the valid row and then the malformed one.
+# description: malformed histogram STRUCTs (NULL fields, NULL entries, bad counts) are rejected
 # group: [sql]
+
+# Rejected with a message naming the field, by the reader (rp_to_blob) and after rp_density's per-thread cache
+# compared them with a valid histogram (TRY: a valid histogram, then the malformed one, gives [density, NULL]).
+# Both rows go into one small table first, so that one scan chunk, and one thread's cache, sees the valid row and
+# then the malformed one.
 
 require rp
 
