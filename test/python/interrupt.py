@@ -58,7 +58,7 @@ CASES = [
     Case(
         name="rp_histogram_stream",
         threads=8,
-        setup=f"CREATE TABLE p AS {points(2_000_000, 10)}",
+        setup=f"CREATE TABLE p AS {points(6_000_000, 10)}",  # large enough to outlast 3 x delay on a 4-core runner
         query=f"SELECT h.n FROM rp_histogram_stream('SELECT x FROM p', {box(10, 0.0)}, {box(10, 1.0)}, 100, threshold := 0)",
     ),
 ]

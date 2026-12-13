@@ -124,14 +124,19 @@ FROM rp_leaves((SELECT h FROM h2));
 true	true	true
 
 # rp_density at each data point equals count / (n * volume) of the leaf holding it, so summing
-# rp_density / (leaf count) * volume over the points gives sum over leaves of density * volume = 1
+# rp_density / (leaf count) * volume over the points gives sum over leaves of density * volume = 1.
+# The densities are computed first, one row per point: joining the histogram itself into the per-depth join
+# would carry the whole STRUCT on every intermediate row.
 statement ok
 CREATE TABLE leaves AS SELECT * FROM rp_leaves((SELECT h FROM h2));
 
+statement ok
+CREATE TABLE dens AS SELECT i, rp_cell(x, [0, 0], [1, 1], 30) AS cell, rp_density((SELECT h FROM h2), x) AS d FROM pts;
+
 query I
-SELECT abs(sum(rp_density((SELECT h FROM h2), x) * l.volume / l.count) - 1) < 1e-9
-FROM pts, (SELECT DISTINCT depth FROM leaves) d, leaves l
-WHERE l.depth = d.depth AND rp_cell(x, [0, 0], [1, 1], 30) >> (30 - d.depth)::UHUGEINT = l.label;
+SELECT abs(sum(d * l.volume / l.count) - 1) < 1e-9
+FROM dens, (SELECT DISTINCT depth FROM leaves) dd, leaves l
+WHERE l.depth = dd.depth AND cell >> (30 - dd.depth)::UHUGEINT = l.label;
 ----
 true
 
