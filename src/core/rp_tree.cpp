@@ -156,7 +156,7 @@ static Label LastDescendant(const Label &l, int max_depth) {
 
 //! A leaf must be a node (label >= 1) no deeper than D, holding points.
 static void CheckLeaf(const Leaf &leaf, int max_depth) {
-	if ((leaf.label.hi == 0 && leaf.label.lo == 0) || leaf.Depth() > max_depth || leaf.count == 0) {
+	if (leaf.label.IsZero() || leaf.Depth() > max_depth || leaf.count == 0) {
 		throw Error("rp: invalid leaf (label 0, deeper than D, or empty)");
 	}
 }
@@ -189,21 +189,31 @@ void CheckLeaves(const std::vector<Cell> &cells, const std::vector<Leaf> &leaves
 	}
 }
 
-static void CheckCells(const std::vector<Cell> &cells, int max_depth, uint64_t n) {
-	uint64_t sum = 0;
-	for (size_t i = 0; i < cells.size(); i++) {
-		const auto &c = cells[i];
-		if (c.label.Depth() != max_depth || c.count == 0 || (i && !(cells[i - 1].label < c.label))) {
-			throw Error("rp: cells must be distinct, sorted, at depth D and non-empty");
-		}
-		sum = AddCounts(sum, c.count);
-	}
+//! Whether cell i is at depth D, non-empty, and after cell i - 1.
+static bool CellInOrder(const std::vector<Cell> &cells, size_t i, int max_depth) {
+	const Cell &c = cells[i];
+	return c.label.Depth() == max_depth && c.count != 0 && (i == 0 || cells[i - 1].label < c.label);
+}
+
+//! The cells' counts sum to n, which fits the STRUCT's BIGINT.
+static void CheckTotal(uint64_t sum, uint64_t n) {
 	if (sum != n) {
 		throw Error("rp: cell counts do not sum to n");
 	}
 	if (n > uint64_t(INT64_MAX)) {
 		throw Error("rp: n exceeds the BIGINT range of the histogram STRUCT");
 	}
+}
+
+static void CheckCells(const std::vector<Cell> &cells, int max_depth, uint64_t n) {
+	uint64_t sum = 0;
+	for (size_t i = 0; i < cells.size(); i++) {
+		if (!CellInOrder(cells, i, max_depth)) {
+			throw Error("rp: cells must be distinct, sorted, at depth D and non-empty");
+		}
+		sum = AddCounts(sum, cells[i].count);
+	}
+	CheckTotal(sum, n);
 }
 
 void Validate(const Histogram &h) {
@@ -245,18 +255,17 @@ bool DensityAt(const Histogram &h, const LeafIndex &index, const double *x, doub
 
 //! Two sorted cell lists merged, counts added on equal labels.
 static std::vector<Cell> MergeCells(const std::vector<Cell> &a, const std::vector<Cell> &b) {
+	// both are sorted and distinct, so after a merge equal labels are neighbours, at most two of them
+	std::vector<Cell> all(a.size() + b.size());
+	std::merge(a.begin(), a.end(), b.begin(), b.end(), all.begin(),
+	           [](const Cell &x, const Cell &y) { return x.label < y.label; });
 	std::vector<Cell> out;
-	out.reserve(a.size() + b.size());
-	size_t i = 0, j = 0;
-	while (i < a.size() || j < b.size()) {
-		if (j == b.size() || (i < a.size() && a[i].label < b[j].label)) {
-			out.push_back(a[i++]);
-		} else if (i == a.size() || b[j].label < a[i].label) {
-			out.push_back(b[j++]);
+	out.reserve(all.size());
+	for (const Cell &c : all) {
+		if (!out.empty() && out.back().label == c.label) {
+			out.back().count = AddCounts(out.back().count, c.count);
 		} else {
-			out.push_back(Cell {a[i].label, AddCounts(a[i].count, b[j].count)});
-			i++;
-			j++;
+			out.push_back(c);
 		}
 	}
 	return out;

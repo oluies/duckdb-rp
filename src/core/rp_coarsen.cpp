@@ -159,21 +159,24 @@ private:
 		auto it = std::lower_bound(starts_.begin(), starts_.end(), Start(c));
 		return it != starts_.end() && it->Ancestor(h_.paving.depth - c.Depth()) == c;
 	}
+	//! Adds child c's count to its parent's; false if c has leaves below it (the parent is not a cherry yet).
+	bool ChildCount(const Label &c, uint64_t &count) const {
+		auto it = counts_.find(c);
+		if (it != counts_.end()) {
+			count += it->second;
+			return true;
+		}
+		return !AnyLeafIn(c);
+	}
 	//! p is a cherry when each child is a leaf or has no leaf below it.
 	void PushIfCherry(const Label &p) {
-		if ((p.lo == 0 && p.hi == 0) || counts_.count(p)) {
+		if (p.IsZero() || counts_.count(p)) {
 			return;
 		}
 		uint64_t count = 0;
-		for (unsigned bit = 0; bit < 2; bit++) {
-			const Label c = p.Child(bit);
-			auto it = counts_.find(c);
-			if (it == counts_.end() && AnyLeafIn(c)) {
-				return; // a child has deeper leaves: not a cherry yet
-			}
-			count += it == counts_.end() ? 0 : it->second;
+		if (ChildCount(p.Child(0), count) && ChildCount(p.Child(1), count)) {
+			Push(Candidate {Priority(h_.params, count, h_.n, p.Depth()), p});
 		}
-		Push(Candidate {Priority(h_.params, count, h_.n, p.Depth()), p});
 	}
 	//! Queues a cherry. The least one is kept out of the heap while it beats the heap's top, so a chain of
 	//! lone-leaf merges goes straight up without heap traffic; extraction stays least-first.

@@ -49,6 +49,10 @@ struct Label {
 	bool operator<(const Label &o) const {
 		return hi != o.hi ? hi < o.hi : lo < o.lo;
 	}
+	//! Label 0 is no node: the parent of the root, and an invalid label in input.
+	bool IsZero() const {
+		return hi == 0 && lo == 0;
+	}
 	bool IsRight() const {
 		return (lo & 1u) != 0;
 	}

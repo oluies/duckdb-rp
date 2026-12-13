@@ -1,0 +1,236 @@
+# name: test/sql/rp_struct_nulls.test
+# description: malformed histogram STRUCTs (NULL fields, NULL entries, bad counts) are rejected with a message naming the
+#   field, by the reader (rp_to_blob) and after rp_density's per-thread cache compared them with a valid histogram
+#   (TRY: a valid histogram, then the malformed one, gives [density, NULL]). Both rows go into one small table
+#   first, so that one scan chunk, and one thread's cache, sees the valid row and then the malformed one.
+# group: [sql]
+
+require rp
+
+# four points in [0, 1], D = 3, SEB 10: the root alone, density 4 / (4 * 1) = 1 at 0.3; cells 8:2, 10:1, 15:1
+statement ok
+CREATE TABLE base AS SELECT rp_histogram([x], [0.0], [1.0], 3) AS h FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x);
+
+# lo := NULL::DOUBLE[]
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, lo := NULL::DOUBLE[]) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, lo := NULL::DOUBLE[])) FROM base;
+----
+histogram field lo is NULL
+
+# lo := [NULL::DOUBLE]
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, lo := [NULL::DOUBLE]) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, lo := [NULL::DOUBLE])) FROM base;
+----
+histogram field lo contains NULL
+
+# lo := [0.0, 0.0]
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, lo := [0.0, 0.0]) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, lo := [0.0, 0.0])) FROM base;
+----
+dim does not match the lengths of lo and hi
+
+# hi := NULL::DOUBLE[]
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, hi := NULL::DOUBLE[]) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, hi := NULL::DOUBLE[])) FROM base;
+----
+histogram field hi is NULL
+
+# cells := NULL::STRUCT(label UHUGEINT, count BIGINT)[]
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, cells := NULL::STRUCT(label UHUGEINT, count BIGINT)[]) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, cells := NULL::STRUCT(label UHUGEINT, count BIGINT)[])) FROM base;
+----
+histogram field cells is NULL
+
+# cells := list_transform(h.cells, lambda e: NULL::STRUCT(label UHUGEINT, count BIGINT))
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, cells := list_transform(h.cells, lambda e: NULL::STRUCT(label UHUGEINT, count BIGINT))) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, cells := list_transform(h.cells, lambda e: NULL::STRUCT(label UHUGEINT, count BIGINT)))) FROM base;
+----
+cells has a NULL or non-positive entry
+
+# cells := list_transform(h.cells, lambda e: {'label': NULL::UHUGEINT, 'count': e.count})
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, cells := list_transform(h.cells, lambda e: {'label': NULL::UHUGEINT, 'count': e.count})) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, cells := list_transform(h.cells, lambda e: {'label': NULL::UHUGEINT, 'count': e.count}))) FROM base;
+----
+cells has a NULL or non-positive entry
+
+# cells := list_transform(h.cells, lambda e: {'label': e.label, 'count': NULL::BIGINT})
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, cells := list_transform(h.cells, lambda e: {'label': e.label, 'count': NULL::BIGINT})) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, cells := list_transform(h.cells, lambda e: {'label': e.label, 'count': NULL::BIGINT}))) FROM base;
+----
+cells has a NULL or non-positive entry
+
+# cells := list_transform(h.cells, lambda e: {'label': e.label, 'count': -1})
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, cells := list_transform(h.cells, lambda e: {'label': e.label, 'count': -1})) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, cells := list_transform(h.cells, lambda e: {'label': e.label, 'count': -1}))) FROM base;
+----
+cells has a NULL or non-positive entry
+
+# cells := list_transform(h.cells, lambda e: {'label': e.label + 1, 'count': e.count})
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, cells := list_transform(h.cells, lambda e: {'label': e.label + 1, 'count': e.count})) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, cells := list_transform(h.cells, lambda e: {'label': e.label + 1, 'count': e.count}))) FROM base;
+----
+cells must be distinct, sorted, at depth D
+
+# leaves := NULL::STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[]
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, leaves := NULL::STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[]) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, leaves := NULL::STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[])) FROM base;
+----
+histogram field leaves is NULL
+
+# priority := NULL::VARCHAR
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, priority := NULL::VARCHAR) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, priority := NULL::VARCHAR)) FROM base;
+----
+histogram field priority is NULL
+
+# threshold := NULL::DOUBLE
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, threshold := NULL::DOUBLE) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, threshold := NULL::DOUBLE)) FROM base;
+----
+histogram field threshold is NULL
+
+# dim := NULL::INTEGER
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, dim := NULL::INTEGER) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, dim := NULL::INTEGER)) FROM base;
+----
+histogram field dim is NULL
+
+# n := NULL::BIGINT
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, n := NULL::BIGINT) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, n := NULL::BIGINT)) FROM base;
+----
+histogram field n is NULL
+
+# n_skipped := -5
+statement ok
+CREATE OR REPLACE TABLE pair AS SELECT 1 AS k, h FROM base UNION ALL SELECT 2, struct_update(h, n_skipped := -5) FROM base ORDER BY k;
+
+query I
+SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
+----
+[1.0, NULL]
+
+statement error
+SELECT rp_to_blob(struct_update(h, n_skipped := -5)) FROM base;
+----
+histogram field n_skipped is negative
