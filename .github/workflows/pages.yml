@@ -64,13 +64,13 @@ jobs:
               --status success --limit 1 --json databaseId -q '.[0].databaseId')
           fi
           echo "id=$RUN_ID" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: rp-v2.0.0-extension-wasm_eh
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
           path: wasm
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: rp-v2.0.1-extension-linux_amd64
           run-id: ${{ steps.run.outputs.id }}
