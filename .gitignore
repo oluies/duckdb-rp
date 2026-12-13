@@ -10,3 +10,5 @@ test/python/__pycache__/
 /.roborev/
 .cache/
 __marimo__/
+__pycache__/
+*.pyc

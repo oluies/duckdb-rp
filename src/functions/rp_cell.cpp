@@ -52,7 +52,7 @@ struct PavingCache {
 
 	const rp::Paving &Get(const double *lo, const double *hi, idx_t d, int32_t depth) {
 		if (!Matches(lo, hi, d, depth)) {
-			paving = rp::Paving::Make(lo, hi, static_cast<int>(d), depth);
+			paving = rp::Paving::Make(lo, hi, static_cast<int>(d), depth, false); // labels need no volume
 			work.assign(2 * d, 0.0);
 			valid = true;
 		}

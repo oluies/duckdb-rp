@@ -7,7 +7,7 @@ tools/reference/Compare.scala there with sbt, runs rp on the same points, and co
   - the coarsening paths for the SEB and SPC priorities: n_leaves exactly, loglik and LOO-CV to 1e-9 relative.
 
 Usage: uv run --python 3.15 --with duckdb==2.0.1 python -I tools/reference/compare.py EXTENSION
-Needs git, sbt and a Java 17 (JAVA_HOME, default Homebrew's openjdk@17).
+Needs git, sbt and a Java 17: JAVA_HOME_17, else JAVA_HOME, else Homebrew's openjdk@17.
 """
 
 import csv
@@ -25,7 +25,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / "build" / "reference"
 REPO = "https://github.com/gallenaxel/SparksInTheDark"
 COMMIT = "c0a1837379719b445de7d4bcde6f76e41123b8a6"
-JAVA_HOME = os.environ.get("JAVA_HOME_17", "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home")
+HOMEBREW_JAVA_17 = "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+JAVA_HOME = os.environ.get("JAVA_HOME_17") or os.environ.get("JAVA_HOME") or HOMEBREW_JAVA_17
 
 N, DEPTH, LIMIT = 3000, 16, 10
 LO, HI = [0.0, 0.0], [1.0, 1.0]
@@ -73,6 +74,13 @@ def compare_paths(ours: list[Step], ref: list[Step]) -> list[str]:
     ]
 
 
+def leaf_differences(ours: list[tuple[int, int]], ref: list[tuple[int, int]]) -> list[str]:
+    """The first differing (label, count) leaves, and any extra on either side."""
+    pairs = [f"leaf {k}: {o} vs reference {r}" for k, (o, r) in enumerate(zip(ours, ref)) if o != r]
+    extra = [f"{len(ours)} leaves vs reference {len(ref)}"] if len(ours) != len(ref) else []
+    return [*pairs[:5], *extra]
+
+
 def read_reference_path(path: Path) -> list[Step]:
     with path.open() as f:
         return [Step(int(r[2]), float(r[3]), float(r[4])) for r in csv.reader(f)]
@@ -102,6 +110,8 @@ def run_reference(points: Path, out: Path) -> None:
         ["runMain co.wiklund.disthist.Compare", str(points), ",".join(map(str, LO)), ",".join(map(str, HI))]
         + [str(DEPTH), str(LIMIT), str(out)]
     )
+    if not (Path(JAVA_HOME) / "bin" / "java").exists():
+        sys.exit(f"no Java at {JAVA_HOME}: set JAVA_HOME_17 to a Java 17 home")
     env = os.environ | {"JAVA_HOME": JAVA_HOME}
     subprocess.run(["sbt", "-batch", "-error", main], cwd=WORK, env=env, check=True)
 

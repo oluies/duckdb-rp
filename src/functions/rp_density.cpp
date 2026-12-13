@@ -41,9 +41,12 @@ struct LocalState {
 		}
 		// the same list data as the previous row, and the same header: the same histogram (a flattened constant)
 		if (!(same && rp_histogram_header_equals(hv, row, *h)) && (!h || !rp_histogram_row_equals(hv, row, *h))) {
-			index.reset();
-			h.reset(new rp::Histogram(rp_read_histogram(hv, row)));
-			index.reset(new rp::LeafIndex(*h));
+			// parse into locals first: if this row is malformed and throws, the cache keeps the previous histogram
+			// and its index together (TRY() re-runs the state row by row after an error)
+			std::unique_ptr<rp::Histogram> parsed(new rp::Histogram(rp_read_histogram(hv, row)));
+			std::unique_ptr<rp::LeafIndex> parsed_index(new rp::LeafIndex(*parsed));
+			index = std::move(parsed_index);
+			h = std::move(parsed);
 		}
 		std::copy(now, now + 4, entries);
 		matched_in_chunk = true;

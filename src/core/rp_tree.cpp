@@ -196,6 +196,9 @@ static void CheckCells(const std::vector<Cell> &cells, int max_depth, uint64_t n
 	if (sum != n) {
 		throw Error("rp: cell counts do not sum to n");
 	}
+	if (n > uint64_t(INT64_MAX)) {
+		throw Error("rp: n exceeds the BIGINT range of the histogram STRUCT");
+	}
 }
 
 void Validate(const Histogram &h) {

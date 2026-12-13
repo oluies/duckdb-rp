@@ -91,7 +91,7 @@ static double RootVolume(const double *lo, const double *hi, int d, int depth) {
 	return std::ldexp(mant, static_cast<int>(exponent));
 }
 
-Paving Paving::Make(const double *lo, const double *hi, int d, int depth) {
+Paving Paving::Make(const double *lo, const double *hi, int d, int depth, bool need_volume) {
 	if (d < 1) {
 		throw Error("rp: dimension must be at least 1");
 	}
@@ -105,7 +105,7 @@ Paving Paving::Make(const double *lo, const double *hi, int d, int depth) {
 	p.lo.assign(lo, lo + d);
 	p.hi.assign(hi, hi + d);
 	p.order = SplitOrder(lo, hi, d, depth);
-	p.root_volume = RootVolume(lo, hi, d, depth);
+	p.root_volume = need_volume ? RootVolume(lo, hi, d, depth) : 0.0;
 	return p;
 }
 

@@ -121,6 +121,8 @@ static void TestValidation() {
 	double ul[1] = {0}, uh[1] = {1e-300}; // 1e-300 * 2^-127 is subnormal
 	CHECK(Paving::Make(ul, uh, 1, 10).root_volume == 1e-300);
 	CHECK_THROWS(Paving::Make(ul, uh, 1, 127));
+	CHECK(Paving::Make(ul, uh, 1, 127, false).depth == 127); // labels alone need no volume
+	CHECK(Paving::Make(ol, oh, 2, 0, false).d == 2);
 	double zl[1] = {0}, zh[1] = {1.5e308}; // root sum finite, but the box [0.75e308, 1.5e308] would overflow
 	CHECK_THROWS(Paving::Make(zl, zh, 1, 3));
 }

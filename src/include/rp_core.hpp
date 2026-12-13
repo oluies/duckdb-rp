@@ -70,8 +70,9 @@ struct Paving {
 	std::vector<int> order;
 	double root_volume = 0;
 
-	//! Validates and builds; throws Error.
-	static Paving Make(const double *lo, const double *hi, int d, int depth);
+	//! Validates and builds; throws Error. With `need_volume` (histograms) the root volume and the depth-D cell volume
+	//! must also be normal doubles; labels alone (rp_cell) need neither.
+	static Paving Make(const double *lo, const double *hi, int d, int depth, bool need_volume = true);
 	//! Volume of any cell at depth k: root_volume * 2^-k.
 	double VolumeAt(int k) const;
 	bool SameGeometry(const Paving &o) const;

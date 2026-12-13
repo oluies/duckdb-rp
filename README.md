@@ -25,6 +25,9 @@ pass over the data, so DuckDB's parallel, spillable aggregation does the heavy w
 
 ## Usage (available now)
 
+A locally built extension is unsigned: start DuckDB with `-unsigned` (the CLI) or
+`allow_unsigned_extensions = true` (clients), or use the `build/release/duckdb` shell, which has it built in.
+
 ```sql
 LOAD 'build/release/extension/rp/rp.duckdb_extension';
 
