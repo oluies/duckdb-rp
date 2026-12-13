@@ -61,7 +61,10 @@ wants to split a depth-D cell; past that, extra depth buys nothing but memory.
 GEN=ninja make release
 benchmark/run.sh                                  # the grid above (about 10 minutes here)
 benchmark/run.sh 1e7:10:60:uniform:stream:100     # one configuration: n:d:D:data:path[:threshold]
+TIME_BIN=/usr/bin/time benchmark/run.sh           # BSD time (-l, macOS) or GNU time (-f, Linux), detected
 ```
+
+A failed or timed-out configuration gets a row with DuckDB's error in place of the timings.
 
 An earlier run of this grid used `hash(i, j)` for the coordinates. Its outputs are correlated (r ≈ 0.06 between
 coordinates), which put the 10-dimensional "uniform" points on a thinner set and undercounted the distinct

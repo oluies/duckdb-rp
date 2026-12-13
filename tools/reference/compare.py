@@ -96,6 +96,15 @@ def checkout() -> Path:
     if not (sitd / ".git").exists():
         subprocess.run(["git", "clone", "--quiet", REPO, str(sitd)], check=True)
     subprocess.run(["git", "-C", str(sitd), "checkout", "--quiet", COMMIT], check=True)
+    # a checkout keeps compatible local edits: refuse a modified reference rather than compare against it
+    changed = subprocess.run(
+        ["git", "-C", str(sitd), "status", "--porcelain", "--untracked-files=no"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    if changed:
+        sys.exit(f"the reference checkout in {sitd} has local changes; restore or delete it:\n{changed}")
     (WORK / "driver").mkdir(exist_ok=True)
     (WORK / "project").mkdir(exist_ok=True)
     shutil.copy(ROOT / "tools" / "reference" / "Compare.scala", WORK / "driver" / "Compare.scala")
@@ -105,10 +114,17 @@ def checkout() -> Path:
 
 
 def run_reference(points: Path, out: Path) -> None:
+    """Runs the reference. sbt splits runMain's arguments on spaces, so the paths are passed relative to WORK, the
+    forked JVM's working directory (build.sbt): the repository's own path, which may hold spaces, never appears."""
     out.mkdir(exist_ok=True)
     main = " ".join(
-        ["runMain co.wiklund.disthist.Compare", str(points), ",".join(map(str, LO)), ",".join(map(str, HI))]
-        + [str(DEPTH), str(LIMIT), str(out)]
+        [
+            "runMain co.wiklund.disthist.Compare",
+            str(points.relative_to(WORK)),
+            ",".join(map(str, LO)),
+            ",".join(map(str, HI)),
+        ]
+        + [str(DEPTH), str(LIMIT), str(out.relative_to(WORK))]
     )
     if not (Path(JAVA_HOME) / "bin" / "java").exists():
         sys.exit(f"no Java at {JAVA_HOME}: set JAVA_HOME_17 to a Java 17 home")

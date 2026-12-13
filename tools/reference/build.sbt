@@ -12,6 +12,8 @@ libraryDependencies += "org.apache.spark" %% "spark-mllib" % "3.1.2"
 libraryDependencies += "org.apache.commons" % "commons-rng-simple" % "1.5"
 libraryDependencies += "org.apache.commons" % "commons-rng-sampling" % "1.5"
 run / fork := true
+// the forked JVM runs in this directory: compare.py passes paths relative to it
+run / baseDirectory := baseDirectory.value
 run / javaOptions ++= Seq(
   "--add-opens=java.base/java.lang=ALL-UNNAMED", "--add-opens=java.base/java.lang.invoke=ALL-UNNAMED",
   "--add-opens=java.base/java.nio=ALL-UNNAMED", "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED",

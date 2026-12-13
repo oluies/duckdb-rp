@@ -318,12 +318,21 @@ void TestCorruption() {
 	for (int trial = 0; trial < 2000; trial++) {
 		std::string b = blob;
 		b[rng() % b.size()] ^= uint8_t(1u << (rng() % 8));
+		rp::Histogram h;
 		try {
-			auto h = Deser(b);
-			rp::CheckLeaves(h.cells, h.leaves, h.paving.depth);
+			h = Deser(b);
 		} catch (const rp::Error &) {
-			rejected++;
+			rejected++; // only a rejection by the reader counts
+			continue;
 		}
+		// accepted: it must be a valid histogram, so a throw here is a test failure, not a rejection
+		bool valid = true;
+		try {
+			rp::Validate(h);
+		} catch (const rp::Error &) {
+			valid = false;
+		}
+		CHECK(valid);
 	}
 	CHECK(rejected > 1000);
 	// leaves that do not partition the cells are rejected

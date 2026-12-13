@@ -13,6 +13,7 @@ DUCKDB=${DUCKDB:-build/release/duckdb}
 EXT=${EXT:-build/release/extension/rp/rp.duckdb_extension}
 OUT=${OUT:-benchmark/results.md}
 TIMEOUT=${TIMEOUT:-1800}
+TIME_BIN=${TIME_BIN:-/usr/bin/time}   # BSD time (macOS) or GNU time
 
 # For each d a coarse D (cells << n: the aggregate) and a fine D (cells -> n: the GROUP BY path); at 1e7 the fine
 # configurations also through the aggregate, to compare the two paths' memory.
@@ -56,22 +57,46 @@ query() {
   echo "SELECT h.n, h.n_skipped, len(h.cells), round(len(h.cells) / h.n, 4), len(h.leaves) FROM r;"
 }
 
+# Runs the command with /usr/bin/time and writes "wall_seconds peak_rss_mib" to $1 (BSD time -l on macOS, GNU
+# time -f elsewhere); the command's stderr goes to $2.
+measure() {
+  local stats=$1 err=$2
+  shift 2
+  if "$TIME_BIN" --version 2>&1 | grep -q GNU; then
+    "$TIME_BIN" -f '%e %M' -o "$stats.raw" "$@" 2>"$err" || { rm -f "$stats.raw"; return 1; }
+    awk '{printf "%s %.0f\n", $1, $2 / 1024}' "$stats.raw" >"$stats"   # %M is in KiB
+    rm -f "$stats.raw"
+  else
+    "$TIME_BIN" -l "$@" 2>"$err" || return 1
+    awk '/ real / {w = $1} /maximum resident set size/ {r = $1 / 2^20} END {printf "%s %.0f\n", w, r}' "$err" >"$stats"
+  fi
+}
+
+# The first line of the command's stderr that is not a statistic of BSD time -l, nor the CLI's agent-mode
+# banner: the error.
+first_error() {
+  grep -vE '^[[:space:]]*[0-9.]+[[:space:]]+(real|user|sys)|^[[:space:]]+[0-9]+[[:space:]]+[a-z]|agent mode on' "$1" |
+    grep -v '^[[:space:]]*$' | head -1
+}
+
 run() {
   IFS=: read -r n d D dist path thr <<<"$1"
   thr=${thr:-100}
-  local sql log
+  local sql tmp
   sql="LOAD '$EXT'; $(query "$n" "$d" "$D" "$dist" "$path" "$thr")"
-  log=$(mktemp)
-  if ! /usr/bin/time -l timeout "$TIMEOUT" "$DUCKDB" -unsigned -csv -noheader -c "$sql" >"$log.out" 2>"$log"; then
-    echo "| $n | $d | $D | $dist | $path | $thr | failed or timed out ($(tail -1 "$log")) | | | | | |" | tee -a "$OUT"
+  tmp=$(mktemp)
+  if ! measure "$tmp.stats" "$tmp.err" timeout "$TIMEOUT" "$DUCKDB" -unsigned -csv -noheader -c "$sql" >"$tmp.out"; then
+    # 13 columns, as the header: the error in "wall s", the 6 measured columns empty
+    printf '| %s | %s | %s | %s | %s | %s | failed or timed out: %s | | | | | | |\n' \
+      "$n" "$d" "$D" "$dist" "$path" "$thr" "$(first_error "$tmp.err" | tr '|' '/')" | tee -a "$OUT"
+    rm -f "$tmp" "$tmp.stats" "$tmp.err" "$tmp.out"
     return
   fi
-  local rss wall row
-  rss=$(awk '/maximum resident set size/ {printf "%.0f", $1 / 2^20}' "$log")
-  wall=$(awk '/ real / {print $1}' "$log")
-  row=$(grep -v '^$' "$log.out" | tail -1 | tr ',' '|')
+  local wall rss row
+  read -r wall rss <"$tmp.stats"
+  row=$(grep -v '^$' "$tmp.out" | tail -1 | tr ',' '|')
   echo "| $n | $d | $D | $dist | $path | $thr | $(printf '%.1f' "$wall") | $rss | $row |" | tee -a "$OUT"
-  rm -f "$log" "$log.out"
+  rm -f "$tmp" "$tmp.stats" "$tmp.err" "$tmp.out"
 }
 
 if [[ ! -s $OUT ]]; then

@@ -26,21 +26,19 @@ def _():
     import numpy as np
     from matplotlib.patches import Rectangle
 
-    return Counter, Rectangle, duckdb, math, mo, np, os, plt
+    return Counter, Rectangle, duckdb, math, mo, os, plt
 
 
 @app.cell
 def _(mo):
-    mo.md(
-        r"""
-        # Regular paving histograms, explained
+    mo.md(r"""
+    # Regular paving histograms, explained
 
-        Each section states a formula from Sainudiin, Tucker & Wiklund,
-        [*Scalable Multivariate Histograms*](https://arxiv.org/abs/2012.14847), computes it here in plain Python,
-        and **asserts** that the `rp` extension gives the same answer. The docs page
-        [rp explained](https://oluies.github.io/duckdb-rp/explained/) annotates the same formulas.
-        """
-    )
+    Each section states a formula from Sainudiin, Tucker & Wiklund,
+    [*Scalable Multivariate Histograms*](https://arxiv.org/abs/2012.14847), computes it here in plain Python,
+    and **asserts** that the `rp` extension gives the same answer. The docs page
+    [rp explained](https://oluies.github.io/duckdb-rp/explained/) annotates the same formulas.
+    """)
     return
 
 
@@ -74,15 +72,13 @@ def _(depth_slider, duckdb, n_slider, os):
 
 @app.cell
 def _(mo):
-    mo.md(
-        r"""
-        ## 1–2. Labels and the split rule
+    mo.md(r"""
+    ## 1–2. Labels and the split rule
 
-        Root $=1$, left $2v$, right $2v+1$. A box is split at the midpoint of its **first widest** side,
-        $\iota = \min \operatorname{argmax}_i \operatorname{wid}(\boldsymbol{x}_i)$, and a point goes right iff
-        $x_\iota \ge (\underline{x}_\iota + \overline{x}_\iota)/2$.
-        """
-    )
+    Root $=1$, left $2v$, right $2v+1$. A box is split at the midpoint of its **first widest** side,
+    $\iota = \min \operatorname{argmax}_i \operatorname{wid}(\boldsymbol{x}_i)$, and a point goes right iff
+    $x_\iota \ge (\underline{x}_\iota + \overline{x}_\iota)/2$.
+    """)
     return
 
 
@@ -126,17 +122,15 @@ def _(D, HI, LO, con, mo, points):
 
 @app.cell
 def _(mo):
-    mo.md(
-        r"""
-        ## 3–5. Volume, density, and the threshold tree
+    mo.md(r"""
+    ## 3–5. Volume, density, and the threshold tree
 
-        $\operatorname{vol}(v) = \operatorname{vol}(\boldsymbol{x}_\rho)\, 2^{-\operatorname{depth}(v)}$ and
-        $f_n = \#\boldsymbol{x}_v / (n \operatorname{vol}(v))$ on leaf $v$.
-        A non-empty cell above depth $D$ is split while **SEB** $\#\boldsymbol{x}_v > \overline\psi$, or
-        **SPC** $\#\boldsymbol{x}_v > n/2 \;\lor\; (1 - \#\boldsymbol{x}_v/n)\, 2^{-\operatorname{depth}(v)} > \overline\psi$.
-        The tree is built top-down from the depth-$D$ counts alone: one pass over the data.
-        """
-    )
+    $\operatorname{vol}(v) = \operatorname{vol}(\boldsymbol{x}_\rho)\, 2^{-\operatorname{depth}(v)}$ and
+    $f_n = \#\boldsymbol{x}_v / (n \operatorname{vol}(v))$ on leaf $v$.
+    A non-empty cell above depth $D$ is split while **SEB** $\#\boldsymbol{x}_v > \overline\psi$, or
+    **SPC** $\#\boldsymbol{x}_v > n/2 \;\lor\; (1 - \#\boldsymbol{x}_v/n)\, 2^{-\operatorname{depth}(v)} > \overline\psi$.
+    The tree is built top-down from the depth-$D$ counts alone: one pass over the data.
+    """)
     return
 
 
@@ -167,7 +161,19 @@ def spc(threshold):
 
 
 @app.cell
-def _(Counter, D, HI, LO, N, con, math, mo, ours_labels, seb_slider, spc_slider):
+def _(
+    Counter,
+    D,
+    HI,
+    LO,
+    N,
+    con,
+    math,
+    mo,
+    ours_labels,
+    seb_slider,
+    spc_slider,
+):
     cells = Counter(lab for lab in ours_labels if lab is not None)
     n_in = sum(cells.values())
     root_volume = math.prod(h - l for l, h in zip(LO, HI, strict=True))
@@ -193,11 +199,11 @@ def _(Counter, D, HI, LO, N, con, math, mo, ours_labels, seb_slider, spc_slider)
         f"{n_in} of {N} points in the box. SEB tree: **{checks['seb']}** leaves, SPC tree: **{checks['spc']}** leaves; "
         "labels, counts, volumes and densities agree with `rp_histogram`, and densities integrate to 1."
     )
-    return cells, n_in, root_volume
+    return checks, n_in, root_volume
 
 
 @app.cell
-def _(D, HI, LO, Rectangle, con, plt, points, split_order):
+def _(D, HI, LO, Rectangle, checks, con, plt, points):
     def rect(label):
         low, high = list(LO), list(HI)
         depth = label.bit_length() - 1
@@ -213,7 +219,8 @@ def _(D, HI, LO, Rectangle, con, plt, points, split_order):
             (x0, y0), (x1, y1) = rect(int(label))
             ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, facecolor=plt.cm.viridis(density / top), edgecolor="white", lw=0.3))
         ax.scatter(*zip(*points, strict=True), s=0.5, c="black", alpha=0.3)
-        ax.set(xlim=(LO[0], HI[0]), ylim=(LO[1], HI[1]), aspect="equal", title=f"{name.upper()} leaves, depth ≤ {D}")
+        # checks (from the cell that rebuilds h_seb and h_spc) makes this cell rerun when the thresholds change
+        ax.set(xlim=(LO[0], HI[0]), ylim=(LO[1], HI[1]), aspect="equal", title=f"{name.upper()}: {checks[name]} leaves, depth ≤ {D}")
 
     _fig, _axes = plt.subplots(1, 2, figsize=(11, 3.4))
     draw(_axes[0], "seb")
@@ -224,18 +231,16 @@ def _(D, HI, LO, Rectangle, con, plt, points, split_order):
 
 @app.cell
 def _(mo):
-    mo.md(
-        r"""
-        ## 7–9. Coarsening, log-likelihood, LOO-CV
+    mo.md(r"""
+    ## 7–9. Coarsening, log-likelihood, LOO-CV
 
-        Merge the **cherry** (a parent whose current leaves are only its children) of least priority, ties by
-        label, until the root. Along the way
-        $\log L = \sum_v \#\boldsymbol{x}_v \log \frac{\#\boldsymbol{x}_v}{n \operatorname{vol}(v)}$, penalty $m/\tau$
-        ($m$ = non-empty leaves), and
-        $\widehat J = \sum_v \frac{(\#\boldsymbol{x}_v/n)^2}{\operatorname{vol}(v)} - \frac{2 \#\boldsymbol{x}_v (\#\boldsymbol{x}_v - 1)}{\operatorname{vol}(v)\, n (n-1)}$.
-        This is a deliberately naive implementation, rescanning all leaves at every step.
-        """
-    )
+    Merge the **cherry** (a parent whose current leaves are only its children) of least priority, ties by
+    label, until the root. Along the way
+    $\log L = \sum_v \#\boldsymbol{x}_v \log \frac{\#\boldsymbol{x}_v}{n \operatorname{vol}(v)}$, penalty $m/\tau$
+    ($m$ = non-empty leaves), and
+    $\widehat J = \sum_v \frac{(\#\boldsymbol{x}_v/n)^2}{\operatorname{vol}(v)} - \frac{2 \#\boldsymbol{x}_v (\#\boldsymbol{x}_v - 1)}{\operatorname{vol}(v)\, n (n-1)}$.
+    This is a deliberately naive implementation, rescanning all leaves at every step.
+    """)
     return
 
 
@@ -319,14 +324,12 @@ def _(con, mo, paths, plt, tau_slider):
 
 @app.cell
 def _(mo):
-    mo.md(
-        r"""
-        ## 11. Merging is exact
+    mo.md(r"""
+    ## 11. Merging is exact
 
-        Histograms of disjoint parts merge by adding depth-$D$ counts label by label; the merged histogram is the
-        histogram of the union, byte for byte.
-        """
-    )
+    Histograms of disjoint parts merge by adding depth-$D$ counts label by label; the merged histogram is the
+    histogram of the union, byte for byte.
+    """)
     return
 
 
