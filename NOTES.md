@@ -399,3 +399,33 @@ Both give the same histogram, byte for byte (`test/sql/rp_stream.test`). They di
   cells by the box's resolution rather than by n. Benchmarks in `benchmark/README.md`.
 - `rp_histogram_stream` runs its query on a connection of its own. It sees committed tables, not the
   caller's temporary tables or uncommitted changes.
+
+## 14. Comparison with the reference (`make compare_reference`)
+
+`tools/reference/compare.py` checks out SparksInTheDark at `c0a1837` into `build/reference` (not part of this
+repository), compiles it with `tools/reference/Compare.scala` (sbt 1.9.2, Scala 2.12.15, Spark 3.1.2 on Java 17
+with `--add-opens`), and runs both on 3000 points of a 2D two-component Gaussian mixture in the unit square,
+D = 16, SEB limit 10:
+
+| | reference | rp | result |
+|---|---|---|---|
+| leaves | `quickToLabeled` + `mergeLeavesHistogram` | `rp_histogram(..., threshold := 10)` | 452 leaves, labels and counts identical |
+| SEB path | `backtrackWithNodes`, priority `(count, label)` | `rp_coarsening_path` | 454 steps: `n_leaves` identical, `logLik` / `looL2ErrorApprox` within 1e-9 |
+| SPC path | priority `((1 - c/n) v, label)` | the same histogram with `priority := 'spc'` | 454 steps, identical as above |
+
+So these match the maintained reference exactly: the labels, the midpoint convention (`>= mid` right), the
+first-widest split rule, the SEB leaves, the cherry rule, the merge order with ties by label, and the
+log-likelihood and LOO-CV formulas. (`mergeLeavesHistogram`'s "maximal subtree" widening gives the same leaves
+as the top-down build for SEB. A top-down leaf's parent always has a non-empty other child, so the widening
+stops at the leaf.)
+
+Two traps found while building the harness, recorded so they are not rediscovered:
+
+- `mergeLeavesRDD` assumes left-to-right sorted cells within each partition (the examples use
+  `repartitionAndSortWithinPartitions` with a `SubtreePartitioner`). Unsorted input makes it produce nested
+  subtrees, and `leftRightOrd` is not a total order on nested labels: Java's sort fails with "Comparison
+  method violates its general contract!".
+- Scala's `f"%g"` formats with the JVM's locale. Under a decimal-comma locale it splits CSV columns, so the
+  driver uses `formatLocal(Locale.ROOT, ...)`.
+
+The comparison is manual (it downloads Spark), not part of CI.

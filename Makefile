@@ -53,3 +53,9 @@ EXTENSION_BINARY := build/release/extension/rp/rp.duckdb_extension
 .PHONY: test_interrupt
 test_interrupt: release
 	$(REFERENCE_PYTHON) test/python/interrupt.py $(EXTENSION_BINARY)
+
+# rp against the SparksInTheDark reference (Scala/Spark, checked out into build/reference at a pinned commit):
+# SEB leaves exactly, coarsening paths (SEB, SPC) to 1e-9. Needs sbt and Java 17 (JAVA_HOME_17). Manual.
+.PHONY: compare_reference
+compare_reference: release
+	$(REFERENCE_PYTHON) tools/reference/compare.py $(EXTENSION_BINARY)
