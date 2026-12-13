@@ -109,8 +109,8 @@ RESET memory_limit;
 statement ok
 RESET threads;
 
-# the caller's max_execution_time reaches the counting query (Connection::CreateInternal), and a timeout there is
-# the caller's INTERRUPT error, not an Invalid Input error wrapping it
+# the caller's max_execution_time stops the counting query (checked between its tasks), and a timeout there is the
+# caller's INTERRUPT error, not an Invalid Input error wrapping it
 statement ok
 SET max_execution_time = 300;
 
