@@ -56,6 +56,12 @@ EXTENSION_BINARY := build/release/extension/rp/rp.duckdb_extension
 test_interrupt: release
 	$(REFERENCE_PYTHON) test/python/interrupt.py $(EXTENSION_BINARY)
 
+# No memory leaks in the extension: test/leaks/workload.sql in the release CLI under LeakSanitizer (Linux) or
+# leaks (macOS), after checking that a deliberate leak is caught.
+.PHONY: test_leaks
+test_leaks: release
+	test/leaks/run.sh build/release/duckdb $(EXTENSION_BINARY)
+
 # rp against the SparksInTheDark reference (Scala/Spark, checked out into build/reference at a pinned commit):
 # SEB leaves exactly, coarsening paths (SEB, SPC) to 1e-9. Needs sbt and Java 17 (JAVA_HOME_17). Manual.
 .PHONY: compare_reference

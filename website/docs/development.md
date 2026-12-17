@@ -12,6 +12,7 @@ sidebar_position: 6
 | `make test_core` | the core (`src/core`, no DuckDB) under AddressSanitizer and UndefinedBehaviorSanitizer |
 | `make test_threads` | the core on 8 threads under ThreadSanitizer |
 | `make test_interrupt` | `rp_histogram`, `rp_select`, `rp_histogram_stream` stop on `con.interrupt()` |
+| `make test_leaks` | no memory leaks over every function, its errors and an interrupted stream (LeakSanitizer on Linux, `leaks` on macOS) |
 | `make crap` | CRAP < 10 for every C++ function, complexity from lizard times coverage from clang |
 | `make compare_reference` | rp against the SparksInTheDark reference (Spark), exact |
 | `make notebook` | runs the marimo notebook against the build and exports HTML |

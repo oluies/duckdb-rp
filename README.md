@@ -60,6 +60,7 @@ make test                   # SQL logic tests (test/sql)
 make test_core              # core tests under ASan/UBSan, no DuckDB needed
 make test_threads           # core on 8 threads under ThreadSanitizer
 make test_interrupt         # long functions stop on con.interrupt() (uv, Python 3.15)
+make test_leaks             # no memory leaks (LeakSanitizer on Linux, leaks on macOS)
 make crap                   # CRAP < 10 per C++ function: lizard complexity x clang coverage of all tests
 make notebook               # the marimo notebook, asserting every formula against the build
 make compare_reference      # against the SparksInTheDark reference (sbt, Spark, Java 17; manual)

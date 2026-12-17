@@ -51,6 +51,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - uses: seanmiddleditch/gha-setup-ninja@v6
       - run: GEN=ninja make test_interrupt
+      # LeakSanitizer preloaded into the release CLI over test/leaks/workload.sql
+      - run: GEN=ninja make test_leaks
       # The marimo notebook asserts every formula against this build; a failing cell fails the export.
       - run: GEN=ninja make notebook
 
