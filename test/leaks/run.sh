@@ -68,7 +68,9 @@ fi
 
 status=0
 run "$WORK/rp.log" "$DUCKDB" -unsigned -csv -f "$SQL" || status=$?
-if [[ $status -ne 0 ]]; then
+# The workload's error statements make the CLI exit 1 (with .bail off it goes on); 23 is a leak, above 128 a
+# signal.
+if [[ $status -ne 0 && $status -ne 1 ]]; then
 	cat "$WORK/rp.log" >&2
 	echo "test_leaks: leaks or a crash in the workload (status $status)" >&2
 	exit 1
