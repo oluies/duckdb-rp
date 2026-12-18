@@ -14,3 +14,9 @@ Stichting DuckDB Foundation); see LICENSES/duckdb-extension-template-MIT.txt.
 tools/crap (crap.py, crap_cpp.py and its tests) derives from hugr-lab/duck-emeans
 (MIT, Copyright 2026 Örjan Lundberg); crap_cpp.py is kept identical across the
 hugr-lab extension repositories.
+
+notebooks/data/sparkdensitytree-examples holds images and chart data extracted from
+the exported notebooks of lamastex/SparkDensityTree-examples
+(https://github.com/lamastex/SparkDensityTree-examples, Apache License 2.0;
+Axel Sandstedt, Johannes Graner, Tilo Wiklund, Raazesh Sainudiin), shown next to
+rp's results in notebooks/sparkdensitytree_examples.py.
