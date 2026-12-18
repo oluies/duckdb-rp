@@ -46,6 +46,7 @@ help:
 	@echo "make test_threads     - core on 8 threads under ThreadSanitizer (no DuckDB)"
 	@echo "make crap             - CRAP < 10 per C++ function (lizard + llvm-cov over all tests); exit 2 fails"
 	@echo "make test_interrupt   - rp_histogram, rp_select, rp_histogram_stream stop on con.interrupt() (uv, Python 3.15)"
+	@echo "make test_leaks       - no memory leaks in the extension (LeakSanitizer on Linux, leaks on macOS)"
 	@echo "make notebook         - the marimo notebook against this build, exported to build/notebook/index.html"
 	@echo "make compare_reference - against the SparksInTheDark reference (sbt, Spark, Java 17; manual)"
 
