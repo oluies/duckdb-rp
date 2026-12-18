@@ -827,9 +827,10 @@ def _(big, intro, mo, nmde, umde):
 
 @app.cell
 def _(big, intro, mo, nmde, np, plt, threads, umde):
-    _runs = {"intro 5D": intro, "normal 1D": nmde, **{f"uniform {d}D": r for d, r in umde.items()},
-             "uniform 2D": big["Uniform2D-1TB"], "uniform 10D": big["Uniform10D-1TB"],
-             "cross 2D": big["2D-LineMixtures-1TB"], "cross 10D": big["10D-LineMixtures-1TB"]}
+    _runs = {"intro 5D": intro, "normal-mde 1D": nmde, **{f"uniform-mde {d}D": r for d, r in umde.items()},
+             "1 TB uniform 2D": big["Uniform2D-1TB"], "1 TB uniform 10D": big["Uniform10D-1TB"],
+             "1 TB cross 2D": big["2D-LineMixtures-1TB"], "1 TB cross 10D": big["10D-LineMixtures-1TB"]}
+    assert len(_runs) == 8
     _stages = list(dict.fromkeys(st for r in _runs.values() for st in r["profile"]))
     _head = "| stage | " + " | ".join(_runs) + " |\n|---|" + "---|" * len(_runs) + "\n"
     _body = "\n".join(
