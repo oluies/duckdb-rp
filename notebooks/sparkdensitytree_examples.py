@@ -522,6 +522,12 @@ def table(rows):
 
 
 @app.function
+def n_leaves(k):
+    """"1 leaf", "2 leaves", "38,287 leaves"."""
+    return f"{k:,} leaf" if k == 1 else f"{k:,} leaves"
+
+
+@app.function
 def trace_md(r):
     return "```\n" + "\n".join(r["trace"]) + "\n```"
 
@@ -557,10 +563,10 @@ def _(N, intro, mo):
         assert abs(intro["finest"] - 38229) / 38229 < 0.005, "finest leaf count"
     mo.md(table([
         ("finestResDepth", 55, intro["depth"]),
-        ("finest histogram (count limit 400)", "38,229 leaves", f"{intro['finest']:,} leaves"),
-        ("MDE", "the finest, with the warning", f"{intro['mde']:,} leaves" + (", with the warning" if intro["warned"] else "")),
+        ("finest histogram (count limit 400)", "38,229 leaves", f"{n_leaves(intro['finest'])}"),
+        ("MDE", "the finest, with the warning", f"{n_leaves(intro['mde'])}" + (", with the warning" if intro["warned"] else "")),
         ("L1 error of the MDE", "not printed", f"{intro['l1']['mde']:.4f}"),
-        ("LOO-CV (rp_select), for comparison", "", f"{intro['loocv']:,} leaves, L1 {intro['l1']['loocv']:.4f}"),
+        ("LOO-CV (rp_select), for comparison", "", f"{n_leaves(intro['loocv'])}, L1 {intro['l1']['loocv']:.4f}"),
         ("getMDE time", "32.7 s (Databricks, 4 cores)", f"{intro['t_mde']:.1f} s"),
     ]) + "\n\n" + trace_md(intro))
     return
@@ -606,11 +612,11 @@ def _(N, mo, nmde):
         assert abs(nmde["finest"] - 15318) / 15318 < 0.005, "finest leaf count"
     mo.md(table([
         ("finestResDepth", 21, nmde["depth"]),
-        ("finest histogram (count limit 1000)", "15,318 leaves", f"{nmde['finest']:,} leaves"),
-        ("MDE", "335 leaves", f"{nmde['mde']:,} leaves"),
+        ("finest histogram (count limit 1000)", "15,318 leaves", f"{n_leaves(nmde['finest'])}"),
+        ("MDE", "335 leaves", f"{n_leaves(nmde['mde'])}"),
         ("sum over leaves of abs(p̂ − P)", "0.00464", f"{nmde['cell_error']:.5f}"),
         ("L1 error of the MDE", "not printed", f"{nmde['l1']['mde']:.4f}"),
-        ("LOO-CV (rp_select), for comparison", "", f"{nmde['loocv']:,} leaves, L1 {nmde['l1']['loocv']:.4f}"),
+        ("LOO-CV (rp_select), for comparison", "", f"{n_leaves(nmde['loocv'])}, L1 {nmde['l1']['loocv']:.4f}"),
     ]) + "\n\n" + trace_md(nmde))
     return
 
@@ -672,11 +678,11 @@ def _(mo, umde):
     mo.md("\n\n".join(
         f"**d = {d}**\n\n" + table([
             ("depth", "", r["depth"]),
-            ("finest histogram (count limit 6500)", "", f"{r['finest']:,} leaves"),
-            ("MDE", theirs_umde[d][0], f"{r['mde']:,} leaves"),
+            ("finest histogram (count limit 6500)", "", f"{n_leaves(r['finest'])}"),
+            ("MDE", theirs_umde[d][0], f"{n_leaves(r['mde'])}"),
             ("sum over leaves of abs(f̂ − 1)", theirs_umde[d][1], f"{r['sum_abs']:.5f}"),
             ("L1 error of the MDE (exact)", "", f"{r['l1']['mde']:.5f}"),
-            ("LOO-CV (rp_select), for comparison", "", f"{r['loocv']:,} leaves, L1 {r['l1']['loocv']:.5f}"),
+            ("LOO-CV (rp_select), for comparison", "", f"{n_leaves(r['loocv'])}, L1 {r['l1']['loocv']:.5f}"),
         ]) + "\n\n" + trace_md(r)
         for d, r in umde.items()))
     return
@@ -697,6 +703,16 @@ def _(mo):
     to $(5,-5)$, with unit scale. In 10D they run from $(1,0,1,0,\dots)$ to $(0,1,0,1,\dots)$ and from $0$ to
     $\mathbf 1$, with scale 0.4. The uniform runs use depth 60 and count limit $10^5$. The mixtures use side
     lengths $10^{-5}$ (2D) and $10^{-1}$ (10D), with count limits $10^5$ and $2 \cdot 10^4$.
+
+    **What the scaling keeps, and what it does not.** "1 TB" is the data size: $4.375 \cdot 10^{10}$ 2D points
+    at 16 bytes, or $8.75 \cdot 10^9$ 10D points at 80 bytes, plus the validation points. Scaling the count
+    limit with $n$ keeps the *size* of the finest tree. It does not keep its *accuracy*: their leaves hold up to
+    $10^5$ points (relative error about 0.3 %), ours up to about 23 (about 20 %). So the finest trees compare,
+    but the MDE choice and the L1 errors do not: their finest tree is already accurate and their MDE keeps
+    most of it, while ours is noise at that resolution and the MDE coarsens it. In the uniform runs, their
+    finest tree is exactly $2^{19}$ (or $2^{17}$) cells, because at 83,000 points per cell (standard
+    deviation 290) no cell reaches the limit. At about 19 points per cell (standard deviation 4.4) a fifth
+    of ours exceed 23 and split once more, which gives a few more leaves than $2^{19}$.
     """)
     return
 
@@ -736,10 +752,10 @@ def _(big, mo):
             ("training points", f"{4.375e10 if '2D' in name else 8.75e9:.4g}", f"{r['n']:.4g}"),
             ("count limit", "100,000" if name != "10D-LineMixtures-1TB" else "20,000", f"{r['limit']:,}"),
             ("depth", t[0], r["depth"]),
-            ("finest histogram", f"{t[1]:,} leaves", f"{r['finest']:,} leaves"),
-            ("MDE", t[2], f"{r['mde']:,} leaves" + (", with the warning" if r["warned"] else "")),
+            ("finest histogram", f"{t[1]:,} leaves", f"{n_leaves(r['finest'])}"),
+            ("MDE", t[2], f"{n_leaves(r['mde'])}" + (", with the warning" if r["warned"] else "")),
             ("L1 error of the MDE", t[3], f"{r['l1']['mde']:.3g}"),
-            ("LOO-CV (rp_select), for comparison", "", f"{r['loocv']:,} leaves, L1 {r['l1']['loocv']:.3g}"),
+            ("LOO-CV (rp_select), for comparison", "", f"{n_leaves(r['loocv'])}, L1 {r['l1']['loocv']:.3g}"),
         ]) + "\n\n" + trace_md(r)
         for name, r in big.items() for t in [theirs_big[name]]))
     return
@@ -805,7 +821,7 @@ def _(big, con, gaussians_pdf_2d, mo, np, plt):
     _fig, _axs = plt.subplots(1, 2, figsize=(11, 5), sharey=True)
     _vmax = _truth.max()
     for _ax, _z, _title in [(_axs[0], _truth, "true density (crossed_mixture)"),
-                            (_axs[1], _est.reshape(_gx.shape), f"rp: MDE, {_r['mde']:,} leaves, n = {_r['n']:.0e}")]:
+                            (_axs[1], _est.reshape(_gx.shape), f"rp: MDE, {n_leaves(_r['mde'])}, n = {_r['n']:.0e}")]:
         _ax.imshow(_z, origin="lower", extent=(-9, 9, -9, 9), vmin=0, vmax=_vmax, cmap="viridis")
         _ax.set_title(_title)
     _fig.tight_layout()
