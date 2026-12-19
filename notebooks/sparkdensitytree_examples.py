@@ -853,8 +853,8 @@ def _(mo):
     mo.md(r"""
     ## Full-size runs
 
-    Three of the examples also ran at their full size, with `notebooks/sparkdensitytree_fullsize.py`
-    (`make examples_fullsize`, about 53 minutes on 18 threads). They take too long for `make examples`, so
+    Four of the examples also ran at their full size, with `notebooks/sparkdensitytree_fullsize.py`
+    (`make examples_fullsize`, about 1 h 50 min on 18 threads). They take too long for `make examples`, so
     this section shows their recorded results, read from
     `notebooks/data/sparkdensitytree-examples/fullsize_results.json`.
 
@@ -883,6 +883,18 @@ def _(mo):
     Its MDE visits the same candidate sizes as the notebook's `getMDE` at every step of the zoom, as the table
     after the results shows; the notebook does not print which size its last step chose.
 
+    **2D-LineMixtures-1TB** uses all $4.375 \cdot 10^{10}$ training and $1.875 \cdot 10^{10}$ validation points
+    of the crossed mixture, and the notebook's root box (the hull of its data); one of our points falls outside
+    it and is skipped. The points are generated in SQL: a hashed uniform picks one of the 20 components from the
+    cumulative weights, and two more give a Box-Muller normal draw. Their moments and a test of independence
+    between the training and validation points match the mixture. The depth is 23, not 44. The densest
+    depth-23 cell expects about 51,000 points, below the count limit of $10^5$, so the finest tree is the same
+    as at depth 44; at depth 22 the densest cell would expect about 103,000 and be split differently. Depth 23
+    keeps about $5 \cdot 10^6$ cells. Its L1 error is a Monte Carlo estimate on $2 \cdot 10^5$ fresh points,
+    $2\,E_f[(1 - \hat f(X) / f(X))_+]$, as in the scaled-down example. The finest trees differ by 18 leaves
+    (different random draws), so the zoom's early steps differ by as much, and its last step covers the same
+    candidate sizes as the notebook's.
+
     The notebooks' error for uniform-mde is $\sum_{\text{leaves}} |\hat f - 1|$, not weighted by volume;
     it is printed next to the L1 error.
     """)
@@ -899,36 +911,45 @@ def _(json, mo):
         "uniform-mde d=1000 n=1e+08": ("", "1 leaf, error 0"),
         "Uniform10D-1TB": ("131,072", "1 .. 10 leaves (last step), L1 3.5e-9"),
         "Uniform2D-1TB": ("524,288", "16 .. 28 leaves (last step), L1 2.2e-5"),
+        "2D-LineMixtures-1TB": ("623,746", "588,472 .. 588,488 leaves (last step)"),
     }
     _rows = []
     for _name, _r in _res.items():
         _rows.append(
             f"| {_name} | {_r['n_train']:.3g} + {_r['n_val']:.3g} | {_r['depth']} | {_theirs[_name][0]} | {_r['finest']['leaves']:,} | "
-            f"{_theirs[_name][1]} | {n_leaves(_r['mde']['leaves'])}, L1 {_r['mde']['l1']:.2g}, error {_r['mde']['sum_abs']:.2g} | "
+            f"{_theirs[_name][1]} | {n_leaves(_r['mde']['leaves'])}, L1 {_r['mde']['l1']:.2g}"
+            + (f", error {_r['mde']['sum_abs']:.2g}" if _r["mde"]["sum_abs"] is not None else "") + " | "
             f"{n_leaves(_r['loocv']['leaves'])}, L1 {_r['loocv']['l1']:.2g} | {_r['total'] / 60:.1f} min | {_r.get('peak_rss_gb', '')} GB |")
     mo.md("| run | points (training + validation) | depth | finest, theirs | finest, rp | MDE, theirs | MDE, rp | LOO-CV, rp | time | peak memory |\n"
           "|---|---|---|---|---|---|---|---|---|---|\n" + "\n".join(_rows) +
           f"\n\nrp's times on one machine ({next(iter(_res.values()))['machine']}, "
           f"{next(iter(_res.values()))['threads']} threads). For comparison, `getMDE` alone took 161 s "
-          "(Uniform10D-1TB) and 965 s (Uniform2D-1TB) on the notebooks' Databricks cluster, after the data had "
+          "(Uniform10D-1TB), 965 s (Uniform2D-1TB) and 2,070 s (2D-LineMixtures-1TB) on the notebooks' Databricks cluster, after the data had "
           "been labelled.")
     return
 
 
 @app.cell
 def _(json, mo):
-    # the zoom of Uniform2D-1TB's getMDE, as its exported notebook prints it ("Backtracking from histogram of size
-    # A ... progress: A -> ... -> B"), next to rp's
-    _theirs_steps = [(524288, 2), (58256, 6476), (19421, 2165), (5041, 568), (1207, 71), (213, 27), (58, 4), (28, 16)]
+    # the zoom of the notebooks' getMDE, as their exports print it ("Backtracking from histogram of size A ...
+    # progress: A -> ... -> B"), next to rp's
+    _theirs_steps = {
+        "Uniform2D-1TB": [(524288, 2), (58256, 6476), (19421, 2165), (5041, 568), (1207, 71), (213, 27), (58, 4),
+                          (28, 16)],
+        "2D-LineMixtures-1TB": [(623746, 1), (623746, 485136), (592944, 562142), (589522, 582678),
+                                (588762, 587242), (588594, 588258), (588520, 588448), (588488, 588472)],
+    }
     _ours = json.load(open(mo.notebook_dir() / "data" / "sparkdensitytree-examples" / "fullsize_results.json"))
-    _trace = _ours["Uniform2D-1TB"]["trace"]
-    _rows = []
-    for _i, ((_a, _b), _t) in enumerate(zip(_theirs_steps, _trace)):
-        _hi, _lo, _best = (int(v.replace(",", "")) for v in
-                           (_t.split(" .. ")[0], _t.split(" .. ")[1].split(" ")[0], _t.split("best ")[1].split(" ")[0]))
-        _rows.append(f"| {_i + 1} | {_a:,} to {_b:,} | {_hi:,} to {_lo:,} | {_best:,} |")
-    mo.md("**Uniform2D-1TB: the MDE zoom, step by step** (candidate sizes in leaves)\n\n"
-          "| step | SparkDensityTree-examples | rp | rp's best |\n|---|---|---|---|\n" + "\n".join(_rows))
+    _tables = []
+    for _name, _steps in _theirs_steps.items():
+        _rows = []
+        for _i, ((_a, _b), _t) in enumerate(zip(_steps, _ours[_name]["trace"])):
+            _hi, _lo, _best = (int(v.replace(",", "")) for v in
+                               (_t.split(" .. ")[0], _t.split(" .. ")[1].split(" ")[0], _t.split("best ")[1].split(" ")[0]))
+            _rows.append(f"| {_i + 1} | {_a:,} to {_b:,} | {_hi:,} to {_lo:,} | {_best:,} |")
+        _tables.append(f"**{_name}: the MDE zoom, step by step** (candidate sizes in leaves)\n\n"
+                       "| step | SparkDensityTree-examples | rp | rp's best |\n|---|---|---|---|\n" + "\n".join(_rows))
+    mo.md("\n\n".join(_tables))
     return
 
 

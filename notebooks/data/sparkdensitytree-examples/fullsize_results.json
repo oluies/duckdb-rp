@@ -260,5 +260,58 @@
    "58 .. 4 leaves (10): best 22 leaves, delta 4.55e-06",
    "28 .. 16 leaves (13): best 19 leaves, delta 4.35e-06"
   ]
+ },
+ "2D-LineMixtures-1TB": {
+  "name": "2D-LineMixtures-1TB n=4.38e+10",
+  "d": 2,
+  "n_train": 43750000000,
+  "n_val": 18750000000,
+  "depth": 23,
+  "limit": 100000,
+  "finest": {
+   "leaves": 623728,
+   "l1": 0.006184106536670965,
+   "sum_abs": null
+  },
+  "cells": 5001939,
+  "warned": false,
+  "skipped": 1,
+  "mde": {
+   "leaves": 588476,
+   "l1": 0.0061975747665717965,
+   "sum_abs": null
+  },
+  "loocv": {
+   "leaves": 598002,
+   "l1": 0.006187123442163796,
+   "sum_abs": null
+  },
+  "profile": {
+   "finest: rp_histogram_stream over generated points": 1955.892908875001,
+   "validation: rp_cell + GROUP BY over generated points": 1185.7533152499964,
+   "path: nodes of the finest tree (SQL)": 1.626327374993707,
+   "path: merge ranks (Python heap)": 2.4274069999955827,
+   "path: node table to DuckDB": 0.023503083997638896,
+   "check: path state vs rp's tree at 2c": 2.2199112079979386,
+   "MDE: candidate leaves (SQL)": 0.8399517109937733,
+   "MDE: atoms (SQL)": 22.477894582989393,
+   "MDE: validation cells to atoms (SQL)": 9.992236374004278,
+   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 3.000666084000841,
+   "LOO-CV: rp_select": 1.4312253749958472
+  },
+  "total": 3191.087384708997,
+  "trace": [
+   "623728 .. 1 leaves (10): best 554425 leaves, delta 0.000571",
+   "623728 .. 485128 leaves (10): best 577528 leaves, delta 0.000185",
+   "592928 .. 562130 leaves (10): best 586084 leaves, delta 4.28e-05",
+   "589506 .. 582666 leaves (10): best 587986 leaves, delta 1.02e-05",
+   "588746 .. 587234 leaves (10): best 588410 leaves, delta 2.01e-06",
+   "588578 .. 588245 leaves (10): best 588467 leaves, delta 5.02e-07",
+   "588504 .. 588432 leaves (10): best 588480 leaves, delta 1.47e-07",
+   "588488 .. 588472 leaves (17): best 588476 leaves, delta 5.32e-08"
+  ],
+  "threads": 18,
+  "machine": "Darwin arm64, 18 cores",
+  "peak_rss_gb": 16.4
  }
 }
