@@ -391,7 +391,11 @@ Both give the same histogram, byte for byte (`test/sql/rp_stream.test`). They di
 - **`rp_histogram` (aggregate).** Each thread's partial state is a hash map from label to count on the C++
   heap: for labels of depth <= 63 an open-addressing table keyed on the 64-bit label (16 bytes a slot, grown at
   80% load, salted per table so that merging one into another does not pile up on its clusters), deeper ones
-  in a `std::unordered_map` (about 50-60 bytes per distinct cell). For D <= 26 a state that reaches 2^D / 8 distinct cells becomes a
+  in a `std::unordered_map` (about 50-60 bytes per distinct cell). At depths 27 to 63, combining two thread
+  states keeps the source's table (O(1)); finalize partitions all tables' entries by the label's high bits and
+  sorts and sums each range on its own thread, so the merge is parallel. At D = 54 with 10^8 cells the aggregate
+  then takes 9-11 s, against 17 s for `rp_histogram_stream`. With kept tables `rp_max_cells` is checked at
+  finalize, on the true number of cells. For D <= 26 a state that reaches 2^D / 8 distinct cells becomes a
   dense array of 2^D 64-bit counters, indexed by label - 2^D: no hashing, at most 512 MiB, and no larger than
   the map it replaces. Many small states (`GROUP BY`) stay maps. It is fast and works with `GROUP BY` and in
   any query, but its memory is **not** counted by `memory_limit` and cannot spill, and partial states are

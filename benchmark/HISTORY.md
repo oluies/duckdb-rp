@@ -14,6 +14,39 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-19: the thread states of `rp_histogram` merge in parallel
+
+At depths 27 to 63, combining two thread states no longer inserts one's cells into the other's table: the target
+keeps the source's table, in O(1). At finalize, all the tables' entries are partitioned by the high bits of the
+label (up to 1,024 label ranges) and each range is sorted and summed on its own thread, with checked additions; the
+ranges come out in label order. Merges of fewer than 2^20 entries stay on one thread, where starting threads costs
+more than it saves. With kept tables, `rp_max_cells` is checked on the true number of cells at finalize. Every
+case gave a byte-identical blob.
+
+| aggregate `rp_histogram` | before | after | peak memory |
+|---|---|---|---|
+| uniform 2D, D = 60, 3·10⁷ points | 7.0 s | 3.1 s | 7.6 GB to 6.2 GB |
+| uniform 1D, D = 54, 10⁸ points | 23.5 s | 11.3 s | 18.0 GB to 14.9 GB |
+| uniform 10D, D = 54, 10⁸ points | 23.4 s | 9.0 s | 18.7 GB to 16.5 GB |
+| 1,000 GROUP BY states, D = 40, 10⁷ points | 1.4 s | 1.3 s | 2.0 GB to 1.7 GB |
+
+The aggregate is now faster than `rp_histogram_stream` at D = 54 with 10⁸ cells (17.7 s and 17.2 s, with 17.7 GB
+and 17.5 GB). An Ollama model runner (idle, 8.6 GB) was resident during these runs.
+
+The full-size runner now counts with the aggregate up to depth 63, so uniform-mde (depth 54) uses it too, for
+training and validation. Same results; the four runs went from 14 to 10 minutes:
+
+| `make examples_fullsize`, 10⁸ + 2·10⁷ points | finest histogram | whole run | peak memory |
+|---|---|---|---|
+| uniform-mde, d = 1 | 19 s to 10 s | 2.4 min to 2.0 min | 23.6 GB to 26.5 GB |
+| uniform-mde, d = 10 | 17 s to 9 s | 2.2 min to 2.0 min | 23.2 GB to 27.4 GB |
+| uniform-mde, d = 100 | 42 s to 18 s | 2.6 min to 2.1 min | 24.1 GB to 26.8 GB |
+| uniform-mde, d = 1000 | 277 s to 117 s | 6.8 min to 4.1 min | 31.2 GB to 26.9 GB |
+
+These runs had the machine to themselves (no Ollama). The rest of each run, mostly the path check, the MDE and
+LOO-CV, did not change.
+
+
 ## 2026-12-19: a flat hash table and a radix sort in `rp_histogram` ([#29](https://github.com/oluies/duckdb-rp/pull/29))
 
 For labels of depth 63 or less, a state keeps its counts in an open-addressing table keyed on the 64-bit label,

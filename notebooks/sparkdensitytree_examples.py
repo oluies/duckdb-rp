@@ -854,13 +854,14 @@ def _(mo):
     ## Full-size runs
 
     Four of the examples also ran at their full size, with `notebooks/sparkdensitytree_fullsize.py`
-    (`make examples_fullsize`, about 1 h 25 min on 18 threads). They take too long for `make examples`, so
+    (`make examples_fullsize`, about 1 h 20 min on 18 threads). They take too long for `make examples`, so
     this section shows their recorded results, read from
     `notebooks/data/sparkdensitytree-examples/fullsize_results.json`.
 
     The points are generated in SQL and stream into `rp_histogram` without being stored; for the depths of the
-    1 TB runs (20 and 23) it counts in a dense array of $2^D$ counters, and the deeper uniform-mde runs (depth
-    54) use `rp_histogram_stream`. The validation points are counted the same way. Each
+    1 TB runs (20 and 23) it counts in a dense array of $2^D$ counters, and at uniform-mde's depth 54 in flat
+    hash tables, one per thread, merged in parallel at the end. The validation points are counted the same way.
+    Each
     coordinate is the hash of one integer, $\text{seed} \cdot 2^{48} + i \cdot 2^{10} + j$, so every pass
     (training, validation) sees the same points. DuckDB's three-argument `hash(i, j, seed)` was tried first
     and rejected: it combines its arguments so weakly that point $i$ of the training and of the validation

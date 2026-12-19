@@ -6,7 +6,7 @@ are generated in SQL as a function of (row, coordinate, seed), so every pass see
 stored. They stream into the rp_histogram aggregate for D <= 63 (a dense array of counters for D <= 26, flat tables
 merged in parallel for deeper D), and into rp_histogram_stream beyond.
 
-Usage (make examples_fullsize runs them all, about 1 h 25 min on 18 threads):
+Usage (make examples_fullsize runs them all, about 1 h 20 min on 18 threads):
   uv run --python 3.15 --with duckdb==2.0.1 --with numpy --with pyarrow python -I \
       notebooks/sparkdensitytree_fullsize.py EXTENSION \\
       {umde D N | utb D N_TRAIN N_VAL DEPTH | cross2d N_TRAIN N_VAL DEPTH}
