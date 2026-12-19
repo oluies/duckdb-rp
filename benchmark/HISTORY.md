@@ -14,6 +14,26 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-19: a flat hash table and a radix sort in `rp_histogram`
+
+For labels of depth 63 or less, a state keeps its counts in an open-addressing table keyed on the 64-bit label,
+not a `std::unordered_map`, which allocated and later freed a node for every cell. Each table hashes with its own
+salt: merging walks one table in its hash order, and with a single hash for all tables those keys landed on the
+target's clusters and probing grew quadratically. The table grows at 80% load. The cells are sorted with a radix
+sort on the label bits instead of `std::sort`. Every case gave a byte-identical blob.
+
+| aggregate `rp_histogram` | before | after | peak memory |
+|---|---|---|---|
+| uniform 2D, D = 60, 3·10⁷ points | 22.6 s | 7.0 s | 6.9 GB to 7.6 GB |
+| 1,000 GROUP BY states, D = 40, 10⁷ points | 3.4 s | 1.4 s | 2.1 GB to 2.0 GB |
+| uniform 1D, D = 54, 10⁸ points | 70.3 s | 23.5 s | 19.4 GB to 18.0 GB |
+| uniform 10D, D = 54, 10⁸ points | 69.3 s | 23.4 s | 20.1 GB to 18.7 GB |
+
+`rp_histogram_stream` took 16.6 s and 16.5 s on the two 10⁸-point cases, with 17.7 GB and 17.5 GB. Peak memory of
+the aggregate varies by a few GB between runs of the same case, with the timing of the merged table's last
+growth. Two versions were measured and dropped: the table without salts took 141 s on the 10⁸-point case at 80%
+load, and a salted table growing at 70% took 27.0 s with 16.9 GB.
+
 ## 2026-12-19: the full-size runs count with the dense aggregate ([#28](https://github.com/oluies/duckdb-rp/pull/28))
 
 The full-size runner counts training and validation points with the `rp_histogram` aggregate for D <= 26,
