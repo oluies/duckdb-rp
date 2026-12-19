@@ -58,7 +58,7 @@ Two [marimo](https://marimo.io) notebooks in `notebooks/` run against the build.
 (`make notebook`), and the docs site publishes it.
 
 `sparkdensitytree_examples.py` runs the [SparkDensityTree-examples](https://github.com/lamastex/SparkDensityTree-examples/tree/main/notebooks)
-notebooks on rp with their settings and puts the results they printed next to rp's (`make examples`, about 3.5
+notebooks on rp with their settings and puts the results they printed next to rp's (`make examples`, about 3
 minutes at 10⁷ points per example; `RP_EXAMPLES_N=1000000` runs a smaller version). Those notebooks choose the
 final histogram by minimum distance estimate (MDE, the reference's `getMDE`), which rp does not have, so the
 notebook implements it in SQL and Python over the coarsening path of rp's finest histogram. rp's LOO-CV
@@ -78,7 +78,7 @@ Over five seeds rp gives 38,289 to 38,328 and 15,307 to 15,335 leaves. The four 
 by the same factor. That keeps the size of the finest tree (628,034 leaves against their 623,746 for the 2D
 mixture) but not the accuracy of each leaf, so their MDE choices and L1 errors are not comparable with rp's.
 
-Four of the examples also ran at full size (`make examples_fullsize`, about 1 h 20 min): uniform-mde at 10⁸
+Four of the examples also ran at full size (`make examples_fullsize`, about 1 h 15 min): uniform-mde at 10⁸
 points, and Uniform10D-1TB, Uniform2D-1TB and 2D-LineMixtures-1TB at the size of the original 1 TB runs
 (8.75·10⁹ training and 3.75·10⁹ validation points in 10D, 4.375·10¹⁰ and 1.875·10¹⁰ in 2D). The points are
 generated in SQL and streamed into `rp_histogram`, so none is stored. It counts them in a dense array at the 1 TB
@@ -109,19 +109,20 @@ explains this and the other choices.
 
 | example | d | finest leaves | `rp_histogram` | MDE | total |
 |---|---|---|---|---|---|
-| Introduction (normal) | 5 | 38,287 | 6.7 s | 2.0 s | 18 s |
-| normal-mde | 1 | 15,320 | 0.7 s | 0.6 s | 2 s |
-| uniform-mde | 1 | 2,048 | 6.3 s | 1.1 s | 12 s |
-| uniform-mde | 10 | 2,048 | 6.4 s | 1.0 s | 13 s |
-| Uniform2D-1TB, scaled | 2 | 604,424 | 6.8 s | 12.1 s | 26 s |
-| Uniform10D-1TB, scaled | 10 | 131,027 | 6.4 s | 3.8 s | 16 s |
-| 2D-LineMixtures-1TB, scaled | 2 | 628,034 | 6.5 s | 14.9 s | 33 s |
-| 10D-LineMixtures-1TB, scaled | 10 | 732,878 | 6.5 s | 57.5 s | 77 s |
+| Introduction (normal) | 5 | 38,287 | 0.68 s | 1.7 s | 10 s |
+| normal-mde | 1 | 15,320 | 0.24 s | 0.6 s | 2 s |
+| uniform-mde | 1 | 2,048 | 0.53 s | 1.1 s | 7 s |
+| uniform-mde | 10 | 2,048 | 0.36 s | 1.0 s | 7 s |
+| Uniform2D-1TB, scaled | 2 | 604,424 | 0.99 s | 12.2 s | 20 s |
+| Uniform10D-1TB, scaled | 10 | 131,027 | 0.38 s | 3.8 s | 10 s |
+| 2D-LineMixtures-1TB, scaled | 2 | 628,034 | 0.51 s | 15.2 s | 26 s |
+| 10D-LineMixtures-1TB, scaled | 10 | 732,878 | 0.48 s | 58.2 s | 71 s |
 
 `rp_histogram` builds the finest histogram from the 10⁷ points. At these depths (21 to 60) nearly every point
 has a depth-D cell of its own, and the number of distinct cells is what decides the cost
 ([benchmark/README.md](benchmark/README.md)). The MDE is the notebook's own SQL and Python. The total also
-covers generating the data, LOO-CV and the L1 errors; the notebook prints the time of every stage.
+covers generating the data, LOO-CV and the L1 errors; the notebook prints the time of every stage. The whole
+notebook takes 2.8 minutes.
 
 The full-size runs, on the same machine:
 
@@ -131,33 +132,36 @@ The full-size runs, on the same machine:
 | uniform-mde, d = 10 | 10⁸ + 2·10⁷ | 9 s | 2.0 min | 27 GB |
 | uniform-mde, d = 100 | 10⁸ + 2·10⁷ | 18 s | 2.1 min | 27 GB |
 | uniform-mde, d = 1000 | 10⁸ + 2·10⁷ | 117 s | 4.1 min | 27 GB |
-| Uniform10D-1TB | 8.75·10⁹ + 3.75·10⁹ | 226 s | 5.5 min | 1.4 GB |
-| Uniform2D-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 984 s | 23.5 min | 3.0 GB |
-| 2D-LineMixtures-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 1,737 s | 42 min | 6.6 GB |
+| Uniform10D-1TB | 8.75·10⁹ + 3.75·10⁹ | 208 s | 5.0 min | 1.3 GB |
+| Uniform2D-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 893 s | 21.8 min | 2.9 GB |
+| 2D-LineMixtures-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 1,644 s | 39 min | 4.8 GB |
 
 The uniform-mde runs keep 10⁸ cells at depth 54, one per point, which is where their memory goes. Uniform10D-1TB
-and Uniform2D-1TB keep 2²⁰ cells and stream their points through them at about 4·10⁷ points per second; the
-mixture keeps 5·10⁶ cells and runs at about 2.5·10⁷. The three 1 TB runs count with `rp_histogram`'s dense array
+and Uniform2D-1TB keep 2²⁰ cells and stream their points through them at 4 to 5·10⁷ points per second; the
+mixture keeps 5·10⁶ cells and runs at about 2.7·10⁷. The three 1 TB runs count with `rp_histogram`'s dense array
 ([#26](https://github.com/oluies/duckdb-rp/pull/26)), for training and validation. With `rp_histogram_stream` and
-DuckDB's GROUP BY they took 7, 32 and 53 minutes and up to 4.7, 5.1 and 16.4 GB, with the same results. The reference's `getMDE` alone took 161 s, 965 s and 2,070 s
-for these three on the notebooks' Databricks cluster; rp's MDE takes 3 s, 10 s and 40 s.
+DuckDB's GROUP BY they took 7, 32 and 53 minutes and up to 4.7, 5.1 and 16.4 GB, with the same results. The
+reference's `getMDE` alone took 161 s, 965 s and 2,070 s for these three on the notebooks' Databricks cluster;
+rp's MDE takes 3 s, 10 s and 40 s.
 
-Profiling the `make examples` runs found two costs in rp itself, fixed in
-[#21](https://github.com/oluies/duckdb-rp/pull/21) and [#22](https://github.com/oluies/duckdb-rp/pull/22). At
-10⁷ depth-D cells:
+### Performance history
 
-| | before | after |
+Each change below kept the results the same (identical histograms, blobs or leaf counts) and made rp faster or
+leaner on the machine above. [benchmark/HISTORY.md](benchmark/HISTORY.md) has the workloads, the numbers before
+and after, and how to add an entry.
+
+| change | what it did | example |
 |---|---|---|
-| `rp_density`, 2·10⁵ points | 10.3 s | 0.94 s |
-| `rp_from_blob` | 0.84 s | 0.31 s |
-| `rp_to_blob` | 0.99 s | 0.35 s |
+| [#30](https://github.com/oluies/duckdb-rp/pull/30) | merges the thread states of `rp_histogram` in parallel (depths 27 to 63) | uniform 10D, D = 54, 10⁸ points: 23.4 s to 9.0 s, ahead of `rp_histogram_stream` (17.2 s) |
+| [#29](https://github.com/oluies/duckdb-rp/pull/29) | a flat hash table and a radix sort in `rp_histogram` (depths 27 to 63) | uniform 1D, D = 54, 10⁸ points: 70.3 s to 23.5 s |
+| [#28](https://github.com/oluies/duckdb-rp/pull/28) | the full-size runs count with the dense aggregate | 2D-LineMixtures-1TB: 53 to 42 minutes, 16.4 GB to 6.6 GB |
+| [#26](https://github.com/oluies/duckdb-rp/pull/26) | dense counting in `rp_histogram` (D <= 26) | uniform 10D, D = 24, 10⁸ points: 20.8 s to 5.6 s |
+| [#22](https://github.com/oluies/duckdb-rp/pull/22) | `rp_density` reads only the tree, never the cells | 2·10⁵ densities, 10⁷ cells: 1.66 s to 0.94 s |
+| [#21](https://github.com/oluies/duckdb-rp/pull/21) | `rp_density`'s per-chunk check and the blob reader and writer | 2·10⁵ densities, 10⁷ cells: 10.3 s to 1.7 s; `rp_from_blob` 0.84 s to 0.31 s |
+| [#20](https://github.com/oluies/duckdb-rp/pull/20) | the examples notebook's checks run in SQL | `make examples`: 6.0 to 3.5 minutes |
 
-`rp_density` checks at the start of each 2048-row chunk that the histogram is still the one it read. The check
-compared every cell, with several DuckDB C API calls per cell. #21 makes those calls once per list, and #22
-compares and reads only the header, root box and leaves, since the density never uses the cells. Of the
-remaining 0.94 s, 0.86 s is DuckDB moving the histogram STRUCT. The blob reader checked the bounds once per byte
-and now does so once per field. With these fixes, and two of the notebook's checks moved into SQL, `make
-examples` went from 8 minutes to 3.5.
+Together these took `make examples` from 8 minutes to 2.8, and the finest histogram of each 10⁷-point example from
+6.3 to 6.8 s to between 0.24 and 1.0 s.
 
 ## DuckDB settings
 
