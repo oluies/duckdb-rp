@@ -77,9 +77,10 @@ Over five seeds rp gives 38,289 to 38,328 and 15,307 to 15,335 leaves. The four 
 by the same factor. That keeps the size of the finest tree (628,034 leaves against their 623,746 for the 2D
 mixture) but not the accuracy of each leaf, so their MDE choices and L1 errors are not comparable with rp's.
 
-Two of the examples also ran at full size (`make examples_fullsize`, about 21 minutes): uniform-mde at 10⁸
-points and Uniform10D-1TB at 8.75·10⁹ training and 3.75·10⁹ validation points, the size of the original 1 TB
-run. The points are generated in SQL and streamed into `rp_histogram_stream`, so none is stored.
+Three of the examples also ran at full size (`make examples_fullsize`, about 53 minutes): uniform-mde at 10⁸
+points, and Uniform10D-1TB and Uniform2D-1TB at the size of the original 1 TB runs (8.75·10⁹ training and
+3.75·10⁹ validation points in 10D, 4.375·10¹⁰ and 1.875·10¹⁰ in 2D). The points are generated in SQL and
+streamed into `rp_histogram_stream`, so none is stored.
 
 | | SparkDensityTree-examples | rp |
 |---|---|---|
@@ -87,10 +88,13 @@ run. The points are generated in SQL and streamed into `rp_histogram_stream`, so
 | uniform-mde, 10⁸ points, d = 10, 100, 1000: MDE | 1 leaf | 16 leaves (L1 2·10⁻⁴) |
 | Uniform10D-1TB: finest histogram | 131,072 leaves | 131,072 leaves |
 | Uniform10D-1TB: MDE | 1 to 10 leaves in the last step | 4 leaves (L1 2·10⁻⁵) |
+| Uniform2D-1TB: finest histogram | 524,288 leaves | 524,288 leaves |
+| Uniform2D-1TB: MDE | 16 to 28 leaves in the last step (L1 2.2·10⁻⁵) | 19 leaves (L1 1.1·10⁻⁵) |
 
-Uniform10D-1TB uses depth 20 instead of 60. Their finest tree has depth 17, so any depth from 17 on gives the
-same tree, and depth 60 would make rp keep about 10¹⁰ cells. The notebook explains this and the other
-choices.
+In Uniform2D-1TB, rp's MDE visits the same candidate sizes as the reference's `getMDE` at all eight steps of
+its zoom, from 524,288 to 2 leaves down to 28 to 16. The two 1 TB runs use depth 20 instead of 60. Their finest
+trees have depth 17 and 19, so any depth from there on gives the same tree, and depth 60 would make rp keep
+10¹⁰ cells or more. The notebook explains this and the other choices.
 
 ## Performance
 
@@ -121,9 +125,12 @@ The full-size runs, on the same machine:
 | uniform-mde, d = 100 | 10⁸ + 2·10⁷ | 42 s | 2.6 min | 24 GB |
 | uniform-mde, d = 1000 | 10⁸ + 2·10⁷ | 277 s | 6.8 min | 31 GB |
 | Uniform10D-1TB | 8.75·10⁹ + 3.75·10⁹ | 316 s | 7.0 min | 4.7 GB |
+| Uniform2D-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 1,390 s | 32 min | 5.1 GB |
 
 The uniform-mde runs keep 10⁸ cells at depth 54, one per point, which is where their memory goes. Uniform10D-1TB
-keeps 2²⁰ cells and streams 1.25·10¹⁰ points through them at about 3·10⁷ points per second.
+and Uniform2D-1TB keep 2²⁰ cells and stream their points through them at about 3·10⁷ points per second. The
+reference's `getMDE` alone took 161 s and 965 s for these two on the notebooks' Databricks cluster; rp's MDE
+takes 3 s and 10 s.
 
 Profiling the `make examples` runs found two costs in rp itself, fixed in
 [#21](https://github.com/oluies/duckdb-rp/pull/21) and [#22](https://github.com/oluies/duckdb-rp/pull/22). At

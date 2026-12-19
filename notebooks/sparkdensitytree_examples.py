@@ -853,8 +853,8 @@ def _(mo):
     mo.md(r"""
     ## Full-size runs
 
-    Two of the examples also ran at their full size, with `notebooks/sparkdensitytree_fullsize.py`
-    (`make examples_fullsize`, about 21 minutes on 18 threads). They take too long for `make examples`, so
+    Three of the examples also ran at their full size, with `notebooks/sparkdensitytree_fullsize.py`
+    (`make examples_fullsize`, about 53 minutes on 18 threads). They take too long for `make examples`, so
     this section shows their recorded results, read from
     `notebooks/data/sparkdensitytree-examples/fullsize_results.json`.
 
@@ -878,6 +878,11 @@ def _(mo):
     the same tree, and depth 60 would make rp keep about $10^{10}$ cells. The root box is $[0,1]^{10}$, not the
     hull of the data, which at this $n$ differs from it by about $10^{-10}$ per side.
 
+    **Uniform2D-1TB** uses all $4.375 \cdot 10^{10}$ training and $1.875 \cdot 10^{10}$ validation points, the
+    same way: depth 20 (their finest tree is $2^{19}$ cells of about 83,000 points) and the root box $[0,1]^2$.
+    Its MDE visits the same candidate sizes as the notebook's `getMDE` at every step of the zoom, as the table
+    after the results shows; the notebook does not print which size its last step chose.
+
     The notebooks' error for uniform-mde is $\sum_{\text{leaves}} |\hat f - 1|$, not weighted by volume;
     it is printed next to the L1 error.
     """)
@@ -893,6 +898,7 @@ def _(json, mo):
         "uniform-mde d=100 n=1e+08": ("", "1 leaf, error 0"),
         "uniform-mde d=1000 n=1e+08": ("", "1 leaf, error 0"),
         "Uniform10D-1TB": ("131,072", "1 .. 10 leaves (last step), L1 3.5e-9"),
+        "Uniform2D-1TB": ("524,288", "16 .. 28 leaves (last step), L1 2.2e-5"),
     }
     _rows = []
     for _name, _r in _res.items():
@@ -903,8 +909,26 @@ def _(json, mo):
     mo.md("| run | points (training + validation) | depth | finest, theirs | finest, rp | MDE, theirs | MDE, rp | LOO-CV, rp | time | peak memory |\n"
           "|---|---|---|---|---|---|---|---|---|---|\n" + "\n".join(_rows) +
           f"\n\nrp's times on one machine ({next(iter(_res.values()))['machine']}, "
-          f"{next(iter(_res.values()))['threads']} threads). For comparison, Uniform10D-1TB's `getMDE` alone took "
-          "161 s on the notebook's Databricks cluster, after the data had been labelled.")
+          f"{next(iter(_res.values()))['threads']} threads). For comparison, `getMDE` alone took 161 s "
+          "(Uniform10D-1TB) and 965 s (Uniform2D-1TB) on the notebooks' Databricks cluster, after the data had "
+          "been labelled.")
+    return
+
+
+@app.cell
+def _(json, mo):
+    # the zoom of Uniform2D-1TB's getMDE, as its exported notebook prints it ("Backtracking from histogram of size
+    # A ... progress: A -> ... -> B"), next to rp's
+    _theirs_steps = [(524288, 2), (58256, 6476), (19421, 2165), (5041, 568), (1207, 71), (213, 27), (58, 4), (28, 16)]
+    _ours = json.load(open(mo.notebook_dir() / "data" / "sparkdensitytree-examples" / "fullsize_results.json"))
+    _trace = _ours["Uniform2D-1TB"]["trace"]
+    _rows = []
+    for _i, ((_a, _b), _t) in enumerate(zip(_theirs_steps, _trace)):
+        _hi, _lo, _best = (int(v.replace(",", "")) for v in
+                           (_t.split(" .. ")[0], _t.split(" .. ")[1].split(" ")[0], _t.split("best ")[1].split(" ")[0]))
+        _rows.append(f"| {_i + 1} | {_a:,} to {_b:,} | {_hi:,} to {_lo:,} | {_best:,} |")
+    mo.md("**Uniform2D-1TB: the MDE zoom, step by step** (candidate sizes in leaves)\n\n"
+          "| step | SparkDensityTree-examples | rp | rp's best |\n|---|---|---|---|\n" + "\n".join(_rows))
     return
 
 

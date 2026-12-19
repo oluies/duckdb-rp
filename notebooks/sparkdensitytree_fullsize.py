@@ -1,12 +1,13 @@
-"""Full-size runs of two SparkDensityTree-examples notebooks on rp, with the MDE of sparkdensitytree_examples.py.
+"""Full-size runs of three SparkDensityTree-examples notebooks on rp, with the MDE of sparkdensitytree_examples.py.
 
-uniform-mde at 10^8 points (d = 1, 10, 100, 1000) and Uniform10D-1TB (8.75e9 training and 3.75e9 validation
-points), with the notebooks' settings. The points are generated in SQL as a function of (row, coordinate, seed),
-so every pass sees the same points and none is stored, and they stream into rp_histogram_stream.
+uniform-mde at 10^8 points (d = 1, 10, 100, 1000), Uniform10D-1TB (8.75e9 training and 3.75e9 validation points)
+and Uniform2D-1TB (4.375e10 and 1.875e10 points), with the notebooks' settings. The points are generated in SQL as
+a function of (row, coordinate, seed), so every pass sees the same points and none is stored, and they stream into
+rp_histogram_stream.
 
-Usage (make examples_fullsize runs them all, about half an hour on 18 threads):
+Usage (make examples_fullsize runs them all, about 53 minutes on 18 threads):
   uv run --python 3.15 --with duckdb==2.0.1 --with numpy --with pyarrow python -I \
-      notebooks/sparkdensitytree_fullsize.py EXTENSION {umde D N | u10tb N_TRAIN N_VAL DEPTH}
+      notebooks/sparkdensitytree_fullsize.py EXTENSION {umde D N | utb D N_TRAIN N_VAL DEPTH}
 Each run adds its results to notebooks/data/sparkdensitytree-examples/fullsize_results.json.
 """
 import ast, sys, time, math, heapq, json, os, platform
@@ -76,7 +77,7 @@ def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print):
     with prof("LOO-CV: rp_select"):
         con.execute("CREATE OR REPLACE TABLE loocv AS SELECT rp_select(h) AS h FROM finest")
     out = {"name": name, "d": d, "n_train": n_train, "n_val": n_val, "depth": depth, "limit": limit,
-           "finest": finest_leaves, "cells": cells, "warned": warned}
+           "finest": finest_leaves, "cells": cells, "warned": warned, "trace": trace}
     for t in ("finest", "mde", "loocv"):
         leaves, err_w, vol, err_u = con.execute(
             f"SELECT count(*), sum(volume * abs(density - 1)), sum(volume), sum(abs(density - 1)) FROM rp_leaves((SELECT h FROM {t}))").fetchone()
@@ -107,9 +108,10 @@ if __name__ == "__main__":
         d, n = int(args[0]), int(float(args[1]))
         depth = math.ceil(math.log2(float(n) ** 2))
         key, res = f"uniform-mde d={d} n={n:.0e}", run(con, F, f"uniform-mde d={d} n={n:.0e}", d, n, n // 5, depth, 6500, log=log)
-    else:                # Uniform10D-1TB: 10D, count limit 1e5, D given (their tree has depth 17; D >= 17 gives it)
-        n_train, n_val, depth = int(float(args[0])), int(float(args[1])), int(args[2])
-        key, res = "Uniform10D-1TB", run(con, F, f"Uniform10D-1TB n={n_train:.3g}", 10, n_train, n_val, depth, 100_000, log=log)
+    else:                # Uniform{D}D-1TB: count limit 1e5, depth given (any depth from their tree's on gives the same tree)
+        d, n_train, n_val, depth = int(args[0]), int(float(args[1])), int(float(args[2])), int(args[3])
+        key = f"Uniform{d}D-1TB"
+        res = run(con, F, f"{key} n={n_train:.3g}", d, n_train, n_val, depth, 100_000, log=log)
     res["threads"] = con.execute("SELECT current_setting('threads')").fetchone()[0]
     import resource
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # bytes on macOS, KiB on Linux
