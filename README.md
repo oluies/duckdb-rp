@@ -77,10 +77,11 @@ Over five seeds rp gives 38,289 to 38,328 and 15,307 to 15,335 leaves. The four 
 by the same factor. That keeps the size of the finest tree (628,034 leaves against their 623,746 for the 2D
 mixture) but not the accuracy of each leaf, so their MDE choices and L1 errors are not comparable with rp's.
 
-Four of the examples also ran at full size (`make examples_fullsize`, about 1 h 50 min): uniform-mde at 10⁸
+Four of the examples also ran at full size (`make examples_fullsize`, about 1 h 25 min): uniform-mde at 10⁸
 points, and Uniform10D-1TB, Uniform2D-1TB and 2D-LineMixtures-1TB at the size of the original 1 TB runs
-(8.75·10⁹ training and 3.75·10⁹ validation points in 10D, 4.375·10¹⁰ and 1.875·10¹⁰ in 2D). The points are generated in SQL and
-streamed into `rp_histogram_stream`, so none is stored.
+(8.75·10⁹ training and 3.75·10⁹ validation points in 10D, 4.375·10¹⁰ and 1.875·10¹⁰ in 2D). The points are
+generated in SQL and streamed into `rp_histogram`, which counts them in a dense array for these depths (or into
+`rp_histogram_stream` beyond depth 26), so none is stored.
 
 | | SparkDensityTree-examples | rp |
 |---|---|---|
@@ -129,13 +130,15 @@ The full-size runs, on the same machine:
 | uniform-mde, d = 10 | 10⁸ + 2·10⁷ | 17 s | 2.2 min | 23 GB |
 | uniform-mde, d = 100 | 10⁸ + 2·10⁷ | 42 s | 2.6 min | 24 GB |
 | uniform-mde, d = 1000 | 10⁸ + 2·10⁷ | 277 s | 6.8 min | 31 GB |
-| Uniform10D-1TB | 8.75·10⁹ + 3.75·10⁹ | 316 s | 7.0 min | 4.7 GB |
-| Uniform2D-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 1,390 s | 32 min | 5.1 GB |
-| 2D-LineMixtures-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 1,956 s | 53 min | 16.4 GB |
+| Uniform10D-1TB | 8.75·10⁹ + 3.75·10⁹ | 226 s | 5.5 min | 1.4 GB |
+| Uniform2D-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 984 s | 23.5 min | 3.0 GB |
+| 2D-LineMixtures-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 1,737 s | 42 min | 6.6 GB |
 
 The uniform-mde runs keep 10⁸ cells at depth 54, one per point, which is where their memory goes. Uniform10D-1TB
-and Uniform2D-1TB keep 2²⁰ cells and stream their points through them at about 3·10⁷ points per second; the
-mixture keeps 5·10⁶ cells and runs at about 2·10⁷. The reference's `getMDE` alone took 161 s, 965 s and 2,070 s
+and Uniform2D-1TB keep 2²⁰ cells and stream their points through them at about 4·10⁷ points per second; the
+mixture keeps 5·10⁶ cells and runs at about 2.5·10⁷. The three 1 TB runs count with `rp_histogram`'s dense array
+([#26](https://github.com/oluies/duckdb-rp/pull/26)), for training and validation. With `rp_histogram_stream` and
+DuckDB's GROUP BY they took 7, 32 and 53 minutes and up to 4.7, 5.1 and 16.4 GB, with the same results. The reference's `getMDE` alone took 161 s, 965 s and 2,070 s
 for these three on the notebooks' Databricks cluster; rp's MDE takes 3 s, 10 s and 40 s.
 
 Profiling the `make examples` runs found two costs in rp itself, fixed in
