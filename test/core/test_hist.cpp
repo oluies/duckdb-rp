@@ -544,6 +544,54 @@ void TestSortedOrder() {
 	}
 }
 
+void TestAbsorbParallel() {
+	// states of depth 40 (never dense) with overlapping labels: absorbed into one and merged on 1, 4 and 18 threads,
+	// the cells equal those of one state that saw every label
+	const int depth = 40;
+	std::mt19937_64 rng(23);
+	rp::CellCounts all(depth);
+	std::vector<rp::CellCounts> states;
+	for (int t = 0; t < 7; t++) {
+		states.emplace_back(depth);
+		for (int i = 0; i < 20000; i++) {
+			const Label l {0, (uint64_t(1) << depth) + (rng() >> 20) % 30000};
+			states.back().Add(l);
+			all.Add(l);
+		}
+		states.back().skipped = uint64_t(t);
+	}
+	const auto want = all.Sorted();
+	for (unsigned threads : {1u, 4u, 18u}) {
+		std::vector<rp::CellCounts> copy = states;
+		rp::CellCounts target = std::move(copy[0]);
+		for (size_t t = 1; t < copy.size(); t++) {
+			target.Absorb(std::move(copy[t]));
+		}
+		CHECK(target.HasParts() && target.skipped == 21);
+		const auto got = target.Sorted(threads);
+		CHECK(got.size() == want.size());
+		CHECK(std::equal(got.begin(), got.end(), want.begin(), want.end(),
+		                 [](const Cell &a, const Cell &b) { return a.label == b.label && a.count == b.count; }));
+	}
+	// a depth that can be dense, or labels deeper than 63, fall back to Merge: no kept tables
+	rp::CellCounts d20(20), other20(20);
+	d20.Add(Label {0, uint64_t(1) << 20});
+	other20.Add(Label {0, (uint64_t(1) << 20) + 1});
+	d20.Absorb(std::move(other20));
+	CHECK(!d20.HasParts() && d20.Sorted(4).size() == 2);
+	// counts that wrap when summed in a worker thread throw on the caller's thread
+	rp::CellCounts big(depth, UINT64_MAX);
+	big.Add(Label {0, uint64_t(1) << depth});
+	for (int i = 0; i < 63; i++) {
+		rp::CellCounts c = big;
+		big.Merge(c); // 2^63
+	}
+	rp::CellCounts twin = big;
+	big.Absorb(std::move(twin));
+	CHECK(big.HasParts());
+	CHECK_THROWS(big.Sorted(4));
+}
+
 } // namespace
 
 void RunHistTests() {
@@ -562,4 +610,5 @@ void RunHistTests() {
 	TestCountOverflow();
 	TestFlatMap();
 	TestSortedOrder();
+	TestAbsorbParallel();
 }

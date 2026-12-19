@@ -78,11 +78,11 @@ Over five seeds rp gives 38,289 to 38,328 and 15,307 to 15,335 leaves. The four 
 by the same factor. That keeps the size of the finest tree (628,034 leaves against their 623,746 for the 2D
 mixture) but not the accuracy of each leaf, so their MDE choices and L1 errors are not comparable with rp's.
 
-Four of the examples also ran at full size (`make examples_fullsize`, about 1 h 25 min): uniform-mde at 10⁸
+Four of the examples also ran at full size (`make examples_fullsize`, about 1 h 20 min): uniform-mde at 10⁸
 points, and Uniform10D-1TB, Uniform2D-1TB and 2D-LineMixtures-1TB at the size of the original 1 TB runs
 (8.75·10⁹ training and 3.75·10⁹ validation points in 10D, 4.375·10¹⁰ and 1.875·10¹⁰ in 2D). The points are
-generated in SQL and streamed into `rp_histogram`, which counts them in a dense array for these depths (or into
-`rp_histogram_stream` beyond depth 26), so none is stored.
+generated in SQL and streamed into `rp_histogram`, so none is stored. It counts them in a dense array at the 1 TB
+runs' depths (20 and 23), and in flat tables merged in parallel at uniform-mde's depth 54.
 
 | | SparkDensityTree-examples | rp |
 |---|---|---|
@@ -127,10 +127,10 @@ The full-size runs, on the same machine:
 
 | run | points (training + validation) | finest histogram | total | peak memory |
 |---|---|---|---|---|
-| uniform-mde, d = 1 | 10⁸ + 2·10⁷ | 19 s | 2.4 min | 24 GB |
-| uniform-mde, d = 10 | 10⁸ + 2·10⁷ | 17 s | 2.2 min | 23 GB |
-| uniform-mde, d = 100 | 10⁸ + 2·10⁷ | 42 s | 2.6 min | 24 GB |
-| uniform-mde, d = 1000 | 10⁸ + 2·10⁷ | 277 s | 6.8 min | 31 GB |
+| uniform-mde, d = 1 | 10⁸ + 2·10⁷ | 10 s | 2.0 min | 27 GB |
+| uniform-mde, d = 10 | 10⁸ + 2·10⁷ | 9 s | 2.0 min | 27 GB |
+| uniform-mde, d = 100 | 10⁸ + 2·10⁷ | 18 s | 2.1 min | 27 GB |
+| uniform-mde, d = 1000 | 10⁸ + 2·10⁷ | 117 s | 4.1 min | 27 GB |
 | Uniform10D-1TB | 8.75·10⁹ + 3.75·10⁹ | 226 s | 5.5 min | 1.4 GB |
 | Uniform2D-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 984 s | 23.5 min | 3.0 GB |
 | 2D-LineMixtures-1TB | 4.375·10¹⁰ + 1.875·10¹⁰ | 1,737 s | 42 min | 6.6 GB |

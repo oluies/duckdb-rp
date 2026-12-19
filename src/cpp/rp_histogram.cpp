@@ -13,6 +13,7 @@
 #include "duckdb/common/exception.hpp"
 #include "duckdb/function/aggregate_function.hpp"
 #include "duckdb/main/client_context.hpp"
+#include "duckdb/parallel/task_scheduler.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "rp_extension.hpp"
 #include "rp_struct.hpp"
@@ -175,11 +176,17 @@ void Combine(Vector &source, Vector &target, AggregateInputData &aggr, idx_t cou
 			continue;
 		}
 		try {
-			Counts(tgt, Bound(aggr)).Merge(*src.counts);
+			if (destructive) { // keeps the source's table (depth 27..63) for Finalize to merge in parallel
+				Counts(tgt, Bound(aggr)).Absorb(std::move(*src.counts));
+			} else {
+				Counts(tgt, Bound(aggr)).Merge(*src.counts);
+			}
 		} catch (const rp::Error &e) {
 			throw InvalidInputException("rp_histogram: %s", e.what());
 		}
-		CheckMaxCells(*tgt.counts, Bound(aggr).max_cells);
+		if (!tgt.counts->HasParts()) { // with kept tables Distinct() is an upper bound: Build checks the true count
+			CheckMaxCells(*tgt.counts, Bound(aggr).max_cells);
+		}
 	}
 }
 
@@ -189,9 +196,17 @@ rp::Histogram Build(const HistBindData &bound, const rp::CellCounts &counts) {
 		return context.IsInterrupted();
 	};
 	try {
-		return rp::MakeHistogram(bound.paving, bound.params, counts.Sorted(), counts.skipped, interrupted);
+		auto cells = counts.Sorted(unsigned(TaskScheduler::GetScheduler(context).NumberOfThreads()));
+		if (bound.max_cells && cells.size() > bound.max_cells) {
+			throw InvalidInputException("rp_histogram: more than rp_max_cells = %llu distinct depth-D cells; use "
+			                            "rp_histogram_stream, a smaller D, or raise rp_max_cells",
+			                            bound.max_cells);
+		}
+		return rp::MakeHistogram(bound.paving, bound.params, std::move(cells), counts.skipped, interrupted);
 	} catch (const rp::InterruptedError &) {
 		throw InterruptException();
+	} catch (const rp::Error &e) {
+		throw InvalidInputException("rp_histogram: %s", e.what());
 	}
 }
 

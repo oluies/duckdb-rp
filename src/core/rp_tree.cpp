@@ -5,7 +5,10 @@
 #include <atomic>
 #include <cctype>
 #include <cmath>
+#include <exception>
 #include <iterator>
+#include <mutex>
+#include <thread>
 
 namespace rp {
 
@@ -138,7 +141,173 @@ static void RadixSort(std::vector<std::pair<uint64_t, uint64_t>> &v) {
 	}
 }
 
-std::vector<Cell> CellCounts::Sorted() const {
+namespace {
+
+using Entry = std::pair<uint64_t, uint64_t>;
+
+//! Runs f(i) for i in [0, n) on up to `threads` threads; rethrows the first exception a call threw.
+template <class F>
+void ParallelFor(size_t n, unsigned threads, F f) {
+	std::atomic<size_t> next {0};
+	std::exception_ptr error;
+	std::mutex error_lock;
+	auto work = [&]() {
+		for (size_t i = next++; i < n; i = next++) {
+			try {
+				f(i);
+			} catch (...) {
+				std::lock_guard<std::mutex> guard(error_lock);
+				error = error ? error : std::current_exception();
+			}
+		}
+	};
+	std::vector<std::thread> pool;
+	for (unsigned t = 1; t < std::min<size_t>(threads, n); t++) {
+		pool.emplace_back(work);
+	}
+	work();
+	for (auto &th : pool) {
+		th.join();
+	}
+	if (error) {
+		std::rethrow_exception(error);
+	}
+}
+
+//! Sums the counts of equal keys in a sorted run (checked); returns the number of distinct keys, moved to the front.
+size_t SumRuns(Entry *begin, Entry *end) {
+	size_t w = 0;
+	for (Entry *r = begin; r != end; r++) {
+		if (w > 0 && begin[w - 1].first == r->first) {
+			begin[w - 1].second = AddCounts(begin[w - 1].second, r->second);
+		} else {
+			begin[w++] = *r;
+		}
+	}
+	return w;
+}
+
+//! The parallel merge of several flat tables: one partition per range of label high bits, so that partitions are
+//! sorted, summed and written independently and come out in label order.
+class PartsMerge {
+public:
+	PartsMerge(std::vector<const FlatMap64 *> tables, unsigned threads)
+	    : tables_(std::move(tables)), threads_(threads) {
+	}
+	std::vector<Cell> Run() {
+		Partition();
+		ParallelFor(parts_, threads_,
+		            [this](size_t p) { unique_[p] = SumRuns(SortPartition(p), entries_.data() + start_[p + 1]); });
+		return Write();
+	}
+
+private:
+	static constexpr unsigned kBits = 10; //!< up to 1024 partitions
+	size_t PartOf(uint64_t key) const {
+		return size_t(key >> shift_);
+	}
+	void Partition() {
+		uint64_t all = 0;
+		for (const auto *t : tables_) {
+			t->ForEach([&all](uint64_t key, uint64_t) { all |= key; });
+		}
+		unsigned width = 0;
+		while (width < 64 && (all >> width) != 0) {
+			width++;
+		}
+		shift_ = width > kBits ? width - kBits : 0;
+		parts_ = size_t(all >> shift_) + 1;
+		Scatter();
+	}
+	//! Counts entries per (table, partition), then each table writes its entries to its own slots.
+	void Scatter() {
+		std::vector<std::vector<size_t>> count(tables_.size(), std::vector<size_t>(parts_, 0));
+		ParallelFor(tables_.size(), threads_,
+		            [&](size_t t) { tables_[t]->ForEach([&](uint64_t key, uint64_t) { count[t][PartOf(key)]++; }); });
+		start_.assign(parts_ + 1, 0);
+		std::vector<std::vector<size_t>> at(tables_.size(), std::vector<size_t>(parts_, 0));
+		for (size_t p = 0; p < parts_; p++) {
+			size_t pos = start_[p];
+			for (size_t t = 0; t < tables_.size(); t++) {
+				at[t][p] = pos;
+				pos += count[t][p];
+			}
+			start_[p + 1] = pos;
+		}
+		entries_.resize(start_[parts_]);
+		ParallelFor(tables_.size(), threads_, [&](size_t t) {
+			tables_[t]->ForEach([&](uint64_t key, uint64_t c) { entries_[at[t][PartOf(key)]++] = Entry {key, c}; });
+		});
+		unique_.assign(parts_, 0);
+	}
+	Entry *SortPartition(size_t p) {
+		Entry *b = entries_.data() + start_[p], *e = entries_.data() + start_[p + 1];
+		std::sort(b, e, [](const Entry &x, const Entry &y) { return x.first < y.first; });
+		return b;
+	}
+	std::vector<Cell> Write() {
+		std::vector<size_t> out(parts_ + 1, 0);
+		for (size_t p = 0; p < parts_; p++) {
+			out[p + 1] = out[p] + unique_[p];
+		}
+		std::vector<Cell> cells(out[parts_]);
+		ParallelFor(parts_, threads_, [&](size_t p) {
+			for (size_t i = 0; i < unique_[p]; i++) {
+				const Entry &x = entries_[start_[p] + i];
+				cells[out[p] + i] = Cell {Label {0, x.first}, x.second};
+			}
+		});
+		return cells;
+	}
+
+	std::vector<const FlatMap64 *> tables_;
+	unsigned threads_;
+	unsigned shift_ = 0;
+	size_t parts_ = 0;
+	std::vector<size_t> start_, unique_;
+	std::vector<Entry> entries_;
+};
+
+} // namespace
+
+bool CellCounts::CanKeepParts(const CellCounts &other) const {
+	return depth_ > kDenseMaxDepth && depth_ <= 63 && depth_ == other.depth_ && dense_.empty() &&
+	       other.dense_.empty() && map_.empty() && other.map_.empty();
+}
+
+void CellCounts::Absorb(CellCounts &&other) {
+	CellCounts taken = std::move(other); // the caller's state is ours now; `other` is left empty
+	other = CellCounts();
+	if (!CanKeepParts(taken)) {
+		Merge(taken);
+		return;
+	}
+	if (taken.flat_.size()) {
+		parts_.push_back(std::move(taken.flat_));
+	}
+	for (auto &p : taken.parts_) {
+		parts_.push_back(std::move(p));
+	}
+	distinct_ = AddCounts(distinct_, taken.distinct_);
+	skipped = AddCounts(skipped, taken.skipped);
+}
+
+std::vector<Cell> CellCounts::MergeParts(unsigned threads) const {
+	std::vector<const FlatMap64 *> tables {&flat_};
+	size_t entries = flat_.size();
+	for (const auto &p : parts_) {
+		tables.push_back(&p);
+		entries += p.size();
+	}
+	// threads cost more than they save on small merges (many GROUP BY states of a few thousand cells)
+	const unsigned use = entries < (size_t(1) << 20u) ? 1u : std::max(1u, threads);
+	return PartsMerge(std::move(tables), use).Run();
+}
+
+std::vector<Cell> CellCounts::Sorted(unsigned threads) const {
+	if (!parts_.empty()) {
+		return MergeParts(threads);
+	}
 	std::vector<Cell> cells;
 	cells.reserve(size_t(distinct_));
 	if (!IsDense() && map_.empty()) { // all labels fit 64 bits: radix sort on them
