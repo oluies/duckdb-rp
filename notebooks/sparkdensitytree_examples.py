@@ -27,7 +27,6 @@ def _():
     import json
     import math
     import os
-    import struct
     import time
     from dataclasses import dataclass
 
@@ -37,7 +36,7 @@ def _():
     import numpy as np
     import pyarrow as pa
 
-    return dataclass, duckdb, heapq, json, math, mo, np, os, pa, plt, struct, time
+    return dataclass, duckdb, heapq, json, math, mo, np, os, pa, plt, time
 
 
 @app.cell
@@ -81,9 +80,10 @@ def _(mo):
 
     (finest leaves: $s \le r(\text{parent})$), so every state of the path comes from the finest tree without
     another pass over the data. Two checks tie this to rp. After all merges of nodes with count
-    $\le 2c$, the state must equal `rp_histogram(threshold := 2c)`. And the chosen state becomes an rp
-    histogram through `rp_from_blob` (the finest histogram's blob with its leaves replaced), which rejects
-    leaves that do not partition the depth-$D$ cells.
+    $\le 2c$, the state must equal rp's SEB tree at count limit $2c$, built from the same depth-$D$ cells
+    (`rp_merge_states(rp_to_blob(...), NULL)` rebuilds the threshold tree, as `rp_histogram` does). And the
+    chosen state becomes an rp histogram through `rp_to_blob` and `rp_from_blob` (the finest histogram with
+    its leaves replaced), which reject leaves that do not partition the cells.
 
     **Tournament.** For candidates $f_1, \dots, f_k$, each ordered pair gives a Scheffé set
     $A_{ij} = \{f_i > f_j\}$, and
@@ -104,7 +104,7 @@ def _(mo):
 
 
 @app.cell
-def _(dataclass, heapq, math, np, pa, struct, time):
+def _(dataclass, heapq, math, np, pa, time):
     class Profile:
         """Wall time per stage, summed over repeats: `with prof("stage"): ...`."""
 
@@ -281,16 +281,18 @@ def _(dataclass, heapq, math, np, pa, struct, time):
         """)
 
     def histogram_at(con, step, n, depth, table):
-        """The histogram after `step` merges, as an rp histogram: the finest one's blob with its leaves replaced.
-        rp_from_blob checks that the leaves partition the depth-D cells."""
+        """The histogram after `step` merges, as an rp histogram, all in DuckDB: the finest one with its leaves
+        replaced (left to right), then through rp_to_blob, which validates it (the leaves must partition the
+        depth-D cells), and rp_from_blob, which recomputes the leaves' depth, volume and density."""
         candidates(con, [step], n)
-        leaves = con.execute(f"SELECT label, cnt FROM cand ORDER BY label << ({depth} - depth)::UHUGEINT").fetchall()
-        blob = con.execute("SELECT rp_to_blob(h) FROM finest").fetchone()[0]
-        d = struct.unpack_from("<I", blob, 8)[0]
-        cells_end = 48 + 16 * d + 24 * struct.unpack_from("<Q", blob, 40 + 16 * d)[0]
-        new = blob[:cells_end] + struct.pack("<Q", len(leaves)) + b"".join(
-            struct.pack("<QQQ", int(lab) & (2**64 - 1), int(lab) >> 64, c) for lab, c in leaves)
-        con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT rp_from_blob($1) AS h", [new])
+        con.execute(f"""
+            CREATE OR REPLACE TABLE {table} AS
+            SELECT rp_from_blob(rp_to_blob(struct_update(h, leaves := (
+                SELECT list({{'label': label, 'depth': depth::INTEGER, 'count': cnt::BIGINT, 'volume': volume,
+                              'density': density}} ORDER BY label << ({depth} - depth)::UHUGEINT)
+                FROM cand)))) AS h
+            FROM finest
+        """)
 
     def atoms(con, k):
         """The atoms of the candidates' nested leaf family: their family node, volume and densities (atoms x k)."""
@@ -424,17 +426,22 @@ def _(dataclass, heapq, math, np, pa, struct, time):
         assert curve.at(0) == finest_leaves
         last = int(rank.max()) + 1  # the root
         # a check of the path: after the merges of every node with count <= 2 * limit, the tree is the SEB tree
-        # of count limit 2 * limit, as rp_histogram builds it
-        with prof("check: derived state vs rp_histogram(2c)"):
+        # of count limit 2 * limit, as rp builds it from the same depth-D cells: rp_merge_states with NULL rebuilds
+        # the threshold tree from the cells (no second pass over the points)
+        with prof("check: path state vs rp's tree at 2c"):
             histogram_at(con, int((rank >= 0)[cnt <= 2 * limit].sum()), n_in, depth, "derived")
-            con.execute(f"CREATE OR REPLACE TABLE seb2 AS SELECT rp_histogram(x, {box}, {depth}, threshold := {2 * limit}) AS h FROM train")
+            con.execute(f"""
+                CREATE OR REPLACE TABLE seb2 AS
+                SELECT rp_from_blob(rp_merge_states(rp_to_blob(struct_update(h, threshold := {2 * limit}::DOUBLE)), NULL)) AS h
+                FROM finest
+            """)
             same = "SELECT label, count FROM rp_leaves((SELECT h FROM {}))"
             assert con.execute(f"({same.format('derived')}) EXCEPT ({same.format('seb2')})").fetchall() == []
             assert con.execute(f"({same.format('seb2')}) EXCEPT ({same.format('derived')})").fetchall() == []
-        t_check = prof.seconds["check: derived state vs rp_histogram(2c)"]
+        t_check = prof.seconds["check: path state vs rp's tree at 2c"]
         best, warned = get_mde(con, curve, k, depth, n_in, last, trace.append, prof)
         t_mde = time.perf_counter() - t1 - t_check
-        with prof("MDE: rp_from_blob of the chosen state"):
+        with prof("MDE: the chosen state as an rp histogram"):
             histogram_at(con, best, n_in, depth, "mde")
         with prof("LOO-CV: rp_select"):
             con.execute("CREATE OR REPLACE TABLE loocv AS SELECT rp_select(h) AS h FROM finest")
