@@ -39,6 +39,37 @@ T *Data(duckdb_vector v) {
 	return static_cast<T *>(duckdb_vector_get_data(v));
 }
 
+//! Row j of a validity mask (NULL: all valid), read inline: the C API's accessors cost a call per element, which
+//! dominated reading and comparing lists of millions of cells.
+bool Valid(const uint64_t *mask, idx_t j) {
+	return !mask || ((mask[j / 64] >> (j % 64)) & 1u) != 0;
+}
+
+//! The (label, count) columns of a list of structs, fetched once for a loop over its entries.
+struct PairColumns {
+	const uint64_t *valid_s, *valid_l, *valid_c;
+	const duckdb_uhugeint *labels;
+	const int64_t *counts;
+
+	PairColumns(duckdb_vector s, idx_t count_field) {
+		duckdb_vector l = duckdb_struct_vector_get_child(s, 0), c = duckdb_struct_vector_get_child(s, count_field);
+		valid_s = duckdb_vector_get_validity(s);
+		valid_l = duckdb_vector_get_validity(l);
+		valid_c = duckdb_vector_get_validity(c);
+		labels = static_cast<const duckdb_uhugeint *>(duckdb_vector_get_data(l));
+		counts = static_cast<const int64_t *>(duckdb_vector_get_data(c));
+	}
+	//! Entry j is not NULL, nor its label or count.
+	bool Present(idx_t j) const {
+		return Valid(valid_s, j) && Valid(valid_l, j) && Valid(valid_c, j);
+	}
+	template <class ENTRY>
+	bool Equals(idx_t j, const ENTRY &e) const {
+		return Present(j) && labels[j].lower == e.label.lo && labels[j].upper == e.label.hi &&
+		       counts[j] == int64_t(e.count);
+	}
+};
+
 //! Appends a list of `len` elements at `row`; returns the child offset of its first element.
 idx_t AppendList(duckdb_vector list, idx_t row, idx_t len) {
 	const idx_t offset = duckdb_list_vector_get_size(list);
@@ -106,18 +137,15 @@ std::vector<ENTRY> ReadPairs(duckdb_vector list, idx_t row, idx_t count_field, c
 		throw rp::Error(std::string("rp: histogram field ") + name + " is NULL");
 	}
 	const auto e = Data<duckdb_list_entry>(list)[row];
-	duckdb_vector s = duckdb_list_vector_get_child(list);
-	duckdb_vector labels = Child(s, 0), counts = Child(s, count_field);
+	const PairColumns cols(duckdb_list_vector_get_child(list), count_field);
 	std::vector<ENTRY> out(e.length);
 	for (idx_t i = 0; i < e.length; i++) {
 		const idx_t j = e.offset + i;
-		if (rp_row_is_null(s, j) || rp_row_is_null(labels, j) || rp_row_is_null(counts, j) ||
-		    Data<int64_t>(counts)[j] <= 0) {
+		if (!cols.Present(j) || cols.counts[j] <= 0) {
 			throw rp::Error(std::string("rp: histogram field ") + name + " has a NULL or non-positive entry");
 		}
-		const auto u = Data<duckdb_uhugeint>(labels)[j];
-		out[i].label = rp::Label {u.upper, u.lower};
-		out[i].count = uint64_t(Data<int64_t>(counts)[j]);
+		out[i].label = rp::Label {cols.labels[j].upper, cols.labels[j].lower};
+		out[i].count = uint64_t(cols.counts[j]);
 	}
 	return out;
 }
@@ -226,24 +254,14 @@ bool DoublesEqual(duckdb_vector list, idx_t row, const std::vector<double> &valu
 	if (e.length != values.size()) {
 		return false;
 	}
+	const uint64_t *valid = duckdb_vector_get_validity(child);
+	const double *data = Data<double>(child);
 	for (idx_t i = 0; i < e.length; i++) {
-		if (rp_row_is_null(child, e.offset + i) || Data<double>(child)[e.offset + i] != values[i]) {
+		if (!Valid(valid, e.offset + i) || data[e.offset + i] != values[i]) {
 			return false;
 		}
 	}
 	return true;
-}
-
-//! Whether the (label, count) entry at child row j of a list-of-struct vector equals `entry`.
-template <class ENTRY>
-bool EntryEqual(duckdb_vector s, idx_t count_field, idx_t j, const ENTRY &entry) {
-	duckdb_vector labels = Child(s, 0), counts = Child(s, count_field);
-	if (rp_row_is_null(s, j) || rp_row_is_null(labels, j) || rp_row_is_null(counts, j)) {
-		return false;
-	}
-	const auto label = Data<duckdb_uhugeint>(labels)[j];
-	return label.lower == entry.label.lo && label.upper == entry.label.hi &&
-	       Data<int64_t>(counts)[j] == int64_t(entry.count);
 }
 
 template <class ENTRY>
@@ -255,9 +273,9 @@ bool PairsEqual(duckdb_vector list, idx_t row, idx_t count_field, const std::vec
 	if (e.length != entries.size()) {
 		return false;
 	}
-	duckdb_vector s = duckdb_list_vector_get_child(list);
+	const PairColumns cols(duckdb_list_vector_get_child(list), count_field);
 	for (idx_t i = 0; i < e.length; i++) {
-		if (!EntryEqual(s, count_field, e.offset + i, entries[i])) {
+		if (!cols.Equals(e.offset + i, entries[i])) {
 			return false;
 		}
 	}
@@ -287,9 +305,10 @@ bool HeaderEqual(duckdb_vector in, idx_t row, const rp::Histogram &h) {
 } // namespace
 
 bool rp_histogram_row_equals(duckdb_vector in, idx_t row, const rp::Histogram &h) {
+	// the leaves first: far fewer than the cells, and they differ whenever the tree does
 	return !rp_row_is_null(in, row) && HeaderEqual(in, row, h) && DoublesEqual(Child(in, LO), row, h.paving.lo) &&
-	       DoublesEqual(Child(in, HI), row, h.paving.hi) && PairsEqual(Child(in, CELLS), row, CELL_COUNT, h.cells) &&
-	       PairsEqual(Child(in, LEAVES), row, LEAF_COUNT, h.leaves);
+	       DoublesEqual(Child(in, HI), row, h.paving.hi) && PairsEqual(Child(in, LEAVES), row, LEAF_COUNT, h.leaves) &&
+	       PairsEqual(Child(in, CELLS), row, CELL_COUNT, h.cells);
 }
 
 bool rp_histogram_header_equals(duckdb_vector in, idx_t row, const rp::Histogram &h) {

@@ -24,6 +24,8 @@ SELECT TRY(rp_from_blob(from_hex(left(hex(rp_to_blob(h)), 80)))) FROM hs WHERE g
 
 -- the GROUP BY path, then the same query interrupted by its deadline
 SELECT h.n FROM rp_histogram_stream('SELECT x FROM pts', [0.0, 0.0], [1.0, 1.0], 40, threshold := 50);
+-- from here on statements fail on purpose (run.sh checks each message)
+.bail off
 SET max_execution_time = 200;
 SELECT h.n FROM rp_histogram_stream('SELECT [(hash(i, 0) % 1000003) / 1000003.0, (hash(i, 1) % 1000003) / 1000003.0] AS x FROM range(150000000) r(i)', [0.0, 0.0], [1.0, 1.0], 4);
 RESET max_execution_time;

@@ -15,7 +15,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 SQL=$WORK/run.sql
 {
-	echo ".bail off"
+	echo ".bail on" # until the deliberate errors: an unexpected one stops the CLI before the end marker
 	echo "LOAD '$EXT';"
 	cat "$HERE/workload.sql"
 	echo "SELECT 'leaks workload done';"
@@ -77,7 +77,15 @@ if [[ $status -ne 0 && $status -ne 1 ]]; then
 fi
 if ! grep -q 'leaks workload done' "$WORK/rp.log"; then
 	cat "$WORK/rp.log" >&2
-	echo "test_leaks: the workload did not run to its end" >&2
+	echo "test_leaks: the workload did not run to its end (an unexpected error stops it)" >&2
 	exit 1
 fi
+# every deliberate error path was reached
+for expected in 'maximum execution time' 'rp_max_cells = 1000' 'between 0 and 127' "not 'nope'" 'one column of points'; do
+	if ! grep -qF "$expected" "$WORK/rp.log"; then
+		cat "$WORK/rp.log" >&2
+		echo "test_leaks: the expected error '$expected' did not occur" >&2
+		exit 1
+	fi
+done
 echo "test_leaks: no leaks ($(uname -s); the deliberate leak was caught)"

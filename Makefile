@@ -46,9 +46,11 @@ help:
 	@echo "make test_threads     - core on 8 threads under ThreadSanitizer (no DuckDB)"
 	@echo "make crap             - CRAP < 10 per C++ function (lizard + llvm-cov over all tests); exit 2 fails"
 	@echo "make test_interrupt   - rp_histogram, rp_select, rp_histogram_stream stop on con.interrupt() (uv, Python 3.15)"
+	@echo "make test_leaks       - no memory leaks in the extension (LeakSanitizer on Linux, leaks on macOS)"
 	@echo "make notebook         - the marimo notebook against this build, exported to build/notebook/index.html"
 	@echo "make compare_reference - against the SparksInTheDark reference (sbt, Spark, Java 17; manual)"
 	@echo "make examples         - the SparkDensityTree-examples notebooks on rp, to build/examples/index.html (manual)"
+	@echo "make social_preview   - .github/social-preview.png, the repository's preview image, from a real histogram"
 
 # rp_histogram, rp_select and rp_histogram_stream stop on con.interrupt() (Python via uv; CI).
 REFERENCE_PYTHON := uv run --quiet --no-project --python 3.15 --with duckdb==2.0.1 python -I
@@ -82,3 +84,10 @@ EXAMPLES_HTML ?= build/examples/index.html
 .PHONY: examples
 examples: release
 	RP_EXTENSION=$(PROJ_DIR)$(EXTENSION_BINARY) uvx marimo@0.25.2 export html --sandbox notebooks/sparkdensitytree_examples.py -o $(EXAMPLES_HTML)
+
+# The repository's social preview image (1280 x 640) from a real histogram; upload it in the repository's
+# Settings > General > Social preview (GitHub has no API for it).
+.PHONY: social_preview
+social_preview: release
+	uv run --quiet --no-project --python 3.15 --with duckdb==2.0.1 --with matplotlib python -I \
+		tools/social/preview.py $(EXTENSION_BINARY) .github/social-preview.png

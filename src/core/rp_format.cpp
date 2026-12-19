@@ -12,8 +12,20 @@ static const size_t kEntrySize = 24; // label low, label high, count
 
 namespace {
 
+//! The little-endian u64 at p, whatever the host byte order (one load on little-endian hosts).
+uint64_t Load64(const uint8_t *p) {
+	uint64_t v = 0;
+	for (int i = 7; i >= 0; i--) {
+		v = (v << 8u) | p[i];
+	}
+	return v;
+}
+
 class Writer {
 public:
+	void Reserve(size_t len) {
+		out_.reserve(len);
+	}
 	void Bytes(const void *p, size_t len) {
 		out_.append(static_cast<const char *>(p), len);
 	}
@@ -29,8 +41,11 @@ public:
 		U16(uint16_t(v >> 16u));
 	}
 	void U64(uint64_t v) {
-		U32(uint32_t(v));
-		U32(uint32_t(v >> 32u));
+		char b[8];
+		for (unsigned i = 0; i < 8; i++) {
+			b[i] = char(uint8_t(v >> (8u * i)));
+		}
+		out_.append(b, 8); // one append, not eight push_backs: cells are 24 bytes each and number in the millions
 	}
 	void F64(double v) {
 		uint64_t bits;
@@ -72,8 +87,17 @@ public:
 		return lo | uint32_t(U16()) << 16u;
 	}
 	uint64_t U64() {
-		uint64_t lo = U32();
-		return lo | uint64_t(U32()) << 32u;
+		Need(8);
+		const uint64_t v = Load64(p_);
+		p_ += 8;
+		return v;
+	}
+	//! The next `len` bytes, checked once; the caller decodes them.
+	const uint8_t *Take(size_t len) {
+		Need(len);
+		const uint8_t *p = p_;
+		p_ += len;
+		return p;
 	}
 	double F64() {
 		uint64_t bits = U64();
@@ -114,29 +138,20 @@ std::vector<double> ReadDoubles(Reader &r, uint32_t count) {
 	return v;
 }
 
-Label ReadLabel(Reader &r) {
-	Label l;
-	l.lo = r.U64();
-	l.hi = r.U64();
-	return l;
-}
-
-std::vector<Cell> ReadCells(Reader &r) {
-	std::vector<Cell> cells(r.Count(kEntrySize));
-	for (auto &c : cells) {
-		c.label = ReadLabel(r);
-		c.count = r.U64();
+//! A list of (label low, label high, count) entries: the count checked against the bytes left, then the whole
+//! list taken at once, so there is one bounds check per list, not one per byte.
+template <class ENTRY>
+std::vector<ENTRY> ReadEntries(Reader &r) {
+	const uint64_t n = r.Count(kEntrySize);
+	const uint8_t *p = r.Take(size_t(n) * kEntrySize);
+	std::vector<ENTRY> out(n);
+	for (auto &e : out) {
+		e.label.lo = Load64(p);
+		e.label.hi = Load64(p + 8);
+		e.count = Load64(p + 16);
+		p += kEntrySize;
 	}
-	return cells;
-}
-
-std::vector<Leaf> ReadLeaves(Reader &r) {
-	std::vector<Leaf> leaves(r.Count(kEntrySize));
-	for (auto &leaf : leaves) {
-		leaf.label = ReadLabel(r);
-		leaf.count = r.U64();
-	}
-	return leaves;
+	return out;
 }
 
 struct Header {
@@ -173,6 +188,7 @@ Header ReadHeader(Reader &r) {
 
 std::string Serialize(const Histogram &h) {
 	Writer w;
+	w.Reserve(40 + 16 * h.paving.lo.size() + 16 + kEntrySize * (h.cells.size() + h.leaves.size()));
 	w.Bytes(kMagic, 4);
 	w.U8(kVersion);
 	w.U8(uint8_t(h.params.priority));
@@ -209,8 +225,8 @@ Histogram Deserialize(const uint8_t *data, size_t size) {
 	h.params = hd.params;
 	h.n = hd.n;
 	h.skipped = hd.skipped;
-	h.cells = ReadCells(r);
-	h.leaves = ReadLeaves(r);
+	h.cells = ReadEntries<Cell>(r);
+	h.leaves = ReadEntries<Leaf>(r);
 	if (!r.AtEnd()) {
 		throw Error("rp: blob has trailing bytes");
 	}
