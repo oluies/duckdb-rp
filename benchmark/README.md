@@ -1,3 +1,7 @@
+The tables below are the baseline from 2026-12-13, before the changes in [HISTORY.md](HISTORY.md). Since
+then the aggregate `rp_histogram` counts in a dense array for D <= 26, which made it 1.8 to 3.7 times faster at
+fine depths, and `rp_density` and the blob functions got faster on large histograms; HISTORY.md has the numbers.
+
 | n | d | D | data | path | threshold | wall s | peak RSS MiB | n in box | skipped | cells | cells / n | leaves |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1e6 | 2 | 20 | uniform | agg | 100 | 1.0 | 130 | 1000000|0|644771|0.6448|16211 |
