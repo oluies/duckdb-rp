@@ -1,13 +1,14 @@
-"""Full-size runs of three SparkDensityTree-examples notebooks on rp, with the MDE of sparkdensitytree_examples.py.
+"""Full-size runs of four SparkDensityTree-examples notebooks on rp, with the MDE of sparkdensitytree_examples.py.
 
-uniform-mde at 10^8 points (d = 1, 10, 100, 1000), Uniform10D-1TB (8.75e9 training and 3.75e9 validation points)
-and Uniform2D-1TB (4.375e10 and 1.875e10 points), with the notebooks' settings. The points are generated in SQL as
-a function of (row, coordinate, seed), so every pass sees the same points and none is stored, and they stream into
-rp_histogram_stream.
+uniform-mde at 10^8 points (d = 1, 10, 100, 1000), Uniform10D-1TB (8.75e9 training and 3.75e9 validation points),
+Uniform2D-1TB and 2D-LineMixtures-1TB (4.375e10 and 1.875e10 points each), with the notebooks' settings. The points
+are generated in SQL as a function of (row, coordinate, seed), so every pass sees the same points and none is
+stored, and they stream into rp_histogram_stream.
 
-Usage (make examples_fullsize runs them all, about 53 minutes on 18 threads):
+Usage (make examples_fullsize runs them all, about 1 h 50 min on 18 threads):
   uv run --python 3.15 --with duckdb==2.0.1 --with numpy --with pyarrow python -I \
-      notebooks/sparkdensitytree_fullsize.py EXTENSION {umde D N | utb D N_TRAIN N_VAL DEPTH}
+      notebooks/sparkdensitytree_fullsize.py EXTENSION \\
+      {umde D N | utb D N_TRAIN N_VAL DEPTH | cross2d N_TRAIN N_VAL DEPTH}
 Each run adds its results to notebooks/data/sparkdensitytree-examples/fullsize_results.json.
 """
 import ast, sys, time, math, heapq, json, os, platform
@@ -45,19 +46,56 @@ def gen(con, n, d, seed):
          f"::DOUBLE * {2.0**-53})")
     return f"SELECT {x} AS x FROM (SELECT b * {k} + unnest(range({k})) AS i FROM {tbl}) WHERE i < {n}"
 
-def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print):
+CROSS_LO = [-10.846939645598203, -10.971361727253308]  # the notebook's root box, the hull of its data
+CROSS_HI = [11.196485984824712, 11.304246038506797]
+
+def cross2d():
+    """The 2D crossed_mixture: two lines of 10 unit Gaussians, Beta(0.25, 0.25) weights. Returns (means, weights)."""
+    t = (0.5 + np.arange(10)) / 10
+    w = t ** -0.75 * (1 - t) ** -0.75
+    w /= w.sum()
+    line = lambda s, e: np.array(s, float) + np.outer(t, np.array(e, float) - np.array(s, float))
+    return np.vstack([line([-5, -5], [5, 5]), line([-5, 5], [5, -5])]), np.concatenate([w, w]) / 2
+
+def gen_cross(con, n, d, seed):
+    """n points of the 2D crossed mixture. A hashed uniform u0 picks the component c (0..19: line 1, then line 2) by
+    comparison with the cumulative weights; two more give a Box-Muller normal. Component c's mean is
+    (-4.5 + c % 10, -4.5 + c % 10) on line 1 and (-4.5 + c % 10, 4.5 - c % 10) on line 2. Plain arithmetic: a
+    list_filter lambda and list lookups per row were 14 times slower."""
+    assert n < 2**38
+    _, weights = cross2d()
+    tbl, k = blocks(con, n)
+    u = lambda c: f"(((hash(({seed}::UBIGINT << 48) | (i::UBIGINT << 10) | {c}::UBIGINT) >> 11)::DOUBLE + 0.5) * {2.0**-53})"
+    comp = " + ".join(f"(u0 > {c!r})::INT" for c in np.cumsum(weights)[:-1].tolist())
+    inner = f"SELECT i, {u(0)} AS u0 FROM (SELECT b * {k} + unnest(range({k})) AS i FROM {tbl}) WHERE i < {n}"
+    mid = f"SELECT {comp} AS c, sqrt(-2 * ln({u(1)})) AS r, 2 * pi() * {u(2)} AS th FROM ({inner})"
+    return (f"SELECT [-5 + (0.5 + c % 10) + r * cos(th), (CASE WHEN c < 10 THEN 1 ELSE -1 END) * (-5 + (0.5 + c % 10)) "
+            f"+ r * sin(th)] AS x FROM ({mid})")
+
+def cross_pdf(x):
+    means, weights = cross2d()
+    sq = ((x[:, None, :] - means[None]) ** 2).sum(2)
+    return (weights * np.exp(-0.5 * sq) / (2 * math.pi)).sum(1)
+
+def cross_sample(rng, n):
+    means, weights = cross2d()
+    c = rng.choice(len(weights), size=n, p=weights)
+    return rng.standard_normal((n, 2)) + means[c]
+
+def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print, lo=None, hi=None, make=None, pdf=None, sampler=None):
     prof = F["Profile"]()
-    lo, hi = [0.0] * d, [1.0] * d
+    lo, hi = lo or [0.0] * d, hi or [1.0] * d
+    make = make or gen
     box = f"{lo}::DOUBLE[], {hi}::DOUBLE[]"
     t0 = time.perf_counter()
     log(f"== {name}: d {d}, train {n_train:.3g}, validation {n_val:.3g}, depth {depth}, count limit {limit}")
     with prof("finest: rp_histogram_stream over generated points"):
-        q = gen(con, n_train, d, 1)
+        q = make(con, n_train, d, 1)
         con.execute(f"CREATE OR REPLACE TABLE finest AS SELECT h FROM rp_histogram_stream($${q}$$, {box}, {depth}, threshold := {limit})")
-    n_in, cells, finest_leaves = con.execute("SELECT h.n, len(h.cells), len(h.leaves) FROM finest").fetchone()
-    log(f"   finest: {finest_leaves:,} leaves, {cells:,} cells, n {n_in:,}  [{prof.seconds['finest: rp_histogram_stream over generated points']:.1f} s]")
+    n_in, skipped, cells, finest_leaves = con.execute("SELECT h.n, h.n_skipped, len(h.cells), len(h.leaves) FROM finest").fetchone()
+    log(f"   finest: {finest_leaves:,} leaves, {cells:,} cells, n {n_in:,}, skipped {skipped:,}  [{prof.seconds['finest: rp_histogram_stream over generated points']:.1f} s]")
     with prof("validation: rp_cell + GROUP BY over generated points"):
-        con.execute(f"CREATE OR REPLACE TABLE vcell AS SELECT rp_cell(x, {box}, {depth}) AS label, count(*) AS n FROM ({gen(con, n_val, d, 2)}) GROUP BY 1")
+        con.execute(f"CREATE OR REPLACE TABLE vcell AS SELECT rp_cell(x, {box}, {depth}) AS label, count(*) AS n FROM ({make(con, n_val, d, 2)}) WHERE rp_cell(x, {box}, {depth}) IS NOT NULL GROUP BY 1")
     log(f"   validation cells: {con.execute('SELECT count(*) FROM vcell').fetchone()[0]:,}  [{prof.seconds['validation: rp_cell + GROUP BY over generated points']:.1f} s]")
 
     lo_s, hi_s, cnt, rank = F["finest_nodes"](con, prof)
@@ -77,14 +115,20 @@ def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print):
     with prof("LOO-CV: rp_select"):
         con.execute("CREATE OR REPLACE TABLE loocv AS SELECT rp_select(h) AS h FROM finest")
     out = {"name": name, "d": d, "n_train": n_train, "n_val": n_val, "depth": depth, "limit": limit,
-           "finest": finest_leaves, "cells": cells, "warned": warned, "trace": trace}
+           "finest": finest_leaves, "cells": cells, "warned": warned, "trace": trace, "skipped": skipped}
     for t in ("finest", "mde", "loocv"):
         leaves, err_w, vol, err_u = con.execute(
             f"SELECT count(*), sum(volume * abs(density - 1)), sum(volume), sum(abs(density - 1)) FROM rp_leaves((SELECT h FROM {t}))").fetchone()
         out[t] = {"leaves": leaves, "l1": err_w + (1 - vol), "sum_abs": err_u}
+        if pdf is not None:  # not uniform: 2 E_f[(1 - fhat(X)/f(X))_+] on 2e5 fresh points
+            x = sampler(np.random.default_rng(99), 200_000)
+            tbl_mc = pa.table({"x": pa.FixedSizeListArray.from_arrays(pa.array(x.ravel()), d)})  # noqa: F841
+            con.execute("CREATE OR REPLACE TABLE mc AS SELECT x::DOUBLE[] AS x FROM tbl_mc")
+            fhat = con.execute(f"SELECT rp_density((SELECT h FROM {t}), x) AS f FROM mc ORDER BY rowid").fetchnumpy()["f"]
+            out[t] = {"leaves": leaves, "l1": float(2 * np.maximum(1 - fhat / pdf(x), 0).mean()), "sum_abs": None}
     out["profile"] = prof.seconds
     out["total"] = time.perf_counter() - t0
-    log(f"   MDE {out['mde']['leaves']} leaves (L1 {out['mde']['l1']:.3g}, sum|f-1| {out['mde']['sum_abs']:.3g}); "
+    log(f"   MDE {out['mde']['leaves']} leaves (L1 {out['mde']['l1']:.3g}); "
         f"LOO-CV {out['loocv']['leaves']} leaves (L1 {out['loocv']['l1']:.3g}); finest L1 {out['finest']['l1']:.3g}; total {out['total']:.0f} s")
     for s, v in prof.seconds.items():
         log(f"     {v:8.1f} s  {s}")
@@ -108,6 +152,11 @@ if __name__ == "__main__":
         d, n = int(args[0]), int(float(args[1]))
         depth = math.ceil(math.log2(float(n) ** 2))
         key, res = f"uniform-mde d={d} n={n:.0e}", run(con, F, f"uniform-mde d={d} n={n:.0e}", d, n, n // 5, depth, 6500, log=log)
+    elif mode == "cross2d":  # 2D-LineMixtures-1TB: N_TRAIN N_VAL DEPTH, count limit 1e5, the notebook's root box
+        n_train, n_val, depth = int(float(args[0])), int(float(args[1])), int(args[2])
+        key = "2D-LineMixtures-1TB"
+        res = run(con, F, f"{key} n={n_train:.3g}", 2, n_train, n_val, depth, 100_000, log=log,
+                  lo=CROSS_LO, hi=CROSS_HI, make=gen_cross, pdf=cross_pdf, sampler=cross_sample)
     else:                # Uniform{D}D-1TB: count limit 1e5, depth given (any depth from their tree's on gives the same tree)
         d, n_train, n_val, depth = int(args[0]), int(float(args[1])), int(float(args[2])), int(args[3])
         key = f"Uniform{d}D-1TB"
