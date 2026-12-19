@@ -2,6 +2,7 @@
 #include "rp_hist.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <iterator>
@@ -48,6 +49,22 @@ bool ShouldSplit(const Params &params, uint64_t count, uint64_t n, int depth) {
 	return (1.0 - double(count) / double(n)) * std::ldexp(1.0, -depth) > params.threshold;
 }
 
+uint64_t FlatMap64::NextSalt() {
+	static std::atomic<uint64_t> next {0x9E3779B97F4A7C15ULL};
+	return next.fetch_add(0xD1B54A32D192ED03ULL, std::memory_order_relaxed); // wraps on purpose (atomic: no UB)
+}
+
+void FlatMap64::Grow() {
+	std::vector<std::pair<uint64_t, uint64_t>> old(slots_.empty() ? 16 : slots_.size() * 2);
+	old.swap(slots_);
+	size_ = 0;
+	for (const auto &s : old) {
+		if (s.first) {
+			(*this)[s.first] = s.second;
+		}
+	}
+}
+
 CellCounts::CellCounts(int depth, uint64_t dense_from) : depth_(depth) {
 	if (depth < 0 || depth > kDenseMaxDepth) {
 		dense_from_ = UINT64_MAX;
@@ -66,7 +83,7 @@ size_t CellCounts::Index(const Label &l) const {
 }
 
 void CellCounts::AddCount(const Label &l, uint64_t c) {
-	uint64_t &slot = dense_.empty() ? map_[l] : dense_[Index(l)];
+	uint64_t &slot = !dense_.empty() ? dense_[Index(l)] : l.hi == 0 ? flat_[l.lo] : map_[l];
 	distinct_ += slot == 0 && c != 0;
 	slot = AddCounts(slot, c);
 }
@@ -79,9 +96,11 @@ void CellCounts::ToDense() {
 		dense_.clear(); // stay a map
 		return;
 	}
+	flat_.ForEach([this](uint64_t key, uint64_t c) { dense_[Index(Label {0, key})] = c; });
 	for (const auto &kv : map_) {
 		dense_[Index(kv.first)] = kv.second;
 	}
+	flat_.clear();
 	std::unordered_map<Label, uint64_t, LabelHash>().swap(map_);
 }
 
@@ -96,9 +115,42 @@ void CellCounts::Merge(const CellCounts &other) {
 	skipped = AddCounts(skipped, other.skipped);
 }
 
+//! Sorts (key, count) pairs by key with an LSD radix sort, 16 bits a pass, over the bits the keys use: a linear
+//! number of passes over the data, where std::sort of tens of millions of cells was a single-threaded bottleneck.
+static void RadixSort(std::vector<std::pair<uint64_t, uint64_t>> &v) {
+	uint64_t all = 0;
+	for (const auto &p : v) {
+		all |= p.first;
+	}
+	std::vector<std::pair<uint64_t, uint64_t>> tmp(v.size());
+	for (unsigned shift = 0; shift < 64 && (all >> shift) != 0; shift += 16) {
+		std::vector<size_t> start(65537, 0);
+		for (const auto &p : v) {
+			start[((p.first >> shift) & 0xFFFFu) + 1]++;
+		}
+		for (size_t b = 1; b < start.size(); b++) {
+			start[b] += start[b - 1];
+		}
+		for (const auto &p : v) {
+			tmp[start[(p.first >> shift) & 0xFFFFu]++] = p;
+		}
+		v.swap(tmp);
+	}
+}
+
 std::vector<Cell> CellCounts::Sorted() const {
 	std::vector<Cell> cells;
 	cells.reserve(size_t(distinct_));
+	if (!IsDense() && map_.empty()) { // all labels fit 64 bits: radix sort on them
+		std::vector<std::pair<uint64_t, uint64_t>> pairs;
+		pairs.reserve(size_t(distinct_));
+		flat_.ForEach([&pairs](uint64_t key, uint64_t c) { pairs.emplace_back(key, c); });
+		RadixSort(pairs);
+		for (const auto &p : pairs) {
+			cells.push_back(Cell {Label {0, p.first}, p.second});
+		}
+		return cells;
+	}
 	ForEach([&cells](const Label &l, uint64_t c) { cells.push_back(Cell {l, c}); });
 	if (!IsDense()) { // an array is in label order already
 		std::sort(cells.begin(), cells.end(), [](const Cell &a, const Cell &b) { return a.label < b.label; });

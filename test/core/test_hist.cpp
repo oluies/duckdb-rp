@@ -5,6 +5,7 @@
 #include "rp_hist.hpp"
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <random>
 #include <string>
@@ -499,6 +500,50 @@ void TestCountOverflow() {
 	}
 }
 
+void TestFlatMap() {
+	// against std::map, through many growths: keys at one depth (60), as the labels of a histogram are
+	std::mt19937_64 rng(17);
+	rp::FlatMap64 flat;
+	std::map<uint64_t, uint64_t> ref;
+	for (int i = 0; i < 200000; i++) {
+		const uint64_t key = (uint64_t(1) << 60) + (rng() >> 4) % 50000; // many repeats
+		flat[key]++;
+		ref[key]++;
+	}
+	CHECK(flat.size() == ref.size());
+	std::map<uint64_t, uint64_t> seen;
+	flat.ForEach([&seen](uint64_t k, uint64_t c) { seen[k] = c; });
+	CHECK(seen == ref);
+	flat.clear();
+	CHECK(flat.size() == 0);
+}
+
+void TestSortedOrder() {
+	// Sorted() is in label order for labels at depths 20, 60 and 63 (radix sort) and beyond 63 (std::sort)
+	std::mt19937_64 rng(19);
+	for (int depth : {20, 60, 63, 64, 100}) {
+		rp::CellCounts c; // never dense
+		std::vector<Label> labels;
+		for (int i = 0; i < 30000; i++) {
+			Label l = Label::Root();
+			for (int j = 0; j < depth; j++) {
+				l = l.Child(unsigned(rng() & 1u));
+			}
+			labels.push_back(l);
+			c.Add(l);
+		}
+		std::sort(labels.begin(), labels.end());
+		labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
+		const auto cells = c.Sorted();
+		CHECK(cells.size() == labels.size());
+		bool ordered = true;
+		for (size_t i = 0; i < cells.size(); i++) {
+			ordered = ordered && cells[i].label == labels[i];
+		}
+		CHECK(ordered);
+	}
+}
+
 } // namespace
 
 void RunHistTests() {
@@ -515,4 +560,6 @@ void RunHistTests() {
 	TestValidateTree();
 	TestDenseCounts();
 	TestCountOverflow();
+	TestFlatMap();
+	TestSortedOrder();
 }

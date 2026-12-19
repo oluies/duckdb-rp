@@ -7,6 +7,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace rp {
@@ -44,6 +45,64 @@ struct Leaf {
 bool ShouldSplit(const Params &params, uint64_t count, uint64_t n, int depth);
 
 //! The aggregate's state: depth-D label -> count, and the rows that got no cell.
+//! 64-bit key -> count, open addressing with linear probing: no allocation per entry (a std::unordered_map
+//! allocates and frees a node per cell, which dominated rp_histogram at large D). Key 0 marks an empty slot; labels
+//! are >= 1. Grows by doubling at 80% load: 10^8 cells fit 2^27 slots (2 GiB) rather than 2^28.
+class FlatMap64 {
+public:
+	//! The count of `key`, inserted as 0 if absent. The reference is valid until the next call.
+	uint64_t &operator[](uint64_t key) {
+		if ((size_ + 1) * 5 > slots_.size() * 4) {
+			Grow();
+		}
+		size_t i = Hash(key ^ salt_) & (slots_.size() - 1);
+		while (slots_[i].first != key) {
+			if (slots_[i].first == 0) {
+				slots_[i].first = key;
+				size_++;
+				break;
+			}
+			i = (i + 1) & (slots_.size() - 1);
+		}
+		return slots_[i].second;
+	}
+	template <class F>
+	void ForEach(F f) const {
+		for (const auto &s : slots_) {
+			if (s.first) {
+				f(s.first, s.second);
+			}
+		}
+	}
+	size_t size() const {
+		return size_;
+	}
+	void clear() {
+		std::vector<std::pair<uint64_t, uint64_t>>().swap(slots_);
+		size_ = 0;
+	}
+
+private:
+	//! splitmix64's finalizer: labels at one depth differ in their low bits, so they are mixed before masking.
+	RP_WRAPS_ON_PURPOSE static size_t Hash(uint64_t x) {
+		x ^= x >> 30u;
+		x *= 0xbf58476d1ce4e5b9ULL;
+		x ^= x >> 27u;
+		x *= 0x94d049bb133111ebULL;
+		return size_t(x ^ (x >> 31u));
+	}
+	void Grow();
+
+	//! Each table hashes with its own salt. Merging walks one table slot by slot, in its hash order; with one hash
+	//! for all, those keys land on the target's existing clusters and probing grows quadratically (a merge of
+	//! 10^8 cells took minutes). The salt makes the layouts unrelated; the contents do not depend on it.
+	static uint64_t NextSalt();
+
+	std::vector<std::pair<uint64_t, uint64_t>> slots_;
+	size_t size_ = 0;
+	uint64_t salt_ = NextSalt();
+};
+
 //! Depth-D label -> count. A hash map at first; for depth <= kDenseMaxDepth it switches to a dense array of 2^D
 //! counters, indexed by label - 2^D, once it holds dense_from distinct cells (by default 2^D / 8, where the array
 //! is no larger than the map: 8 bytes a counter against 50-60 bytes a map entry). The array needs no hashing,
@@ -61,7 +120,7 @@ public:
 			AddDense(l);
 			return;
 		}
-		uint64_t &c = map_[l];
+		uint64_t &c = l.hi == 0 ? flat_[l.lo] : map_[l];
 		distinct_ += c == 0;
 		c++;
 		if (distinct_ >= dense_from_) {
@@ -93,6 +152,7 @@ private:
 	template <class F>
 	void ForEach(F f) const {
 		if (dense_.empty()) {
+			flat_.ForEach([&f](uint64_t key, uint64_t c) { f(Label {0, key}, c); });
 			for (const auto &kv : map_) {
 				f(kv.first, kv.second);
 			}
@@ -112,7 +172,8 @@ private:
 	int depth_;
 	uint64_t dense_from_; //!< distinct cells at which the map becomes an array (UINT64_MAX: never)
 	uint64_t distinct_ = 0;
-	std::unordered_map<Label, uint64_t, LabelHash> map_;
+	FlatMap64 flat_;                                     //!< labels of depth <= 63 (hi == 0)
+	std::unordered_map<Label, uint64_t, LabelHash> map_; //!< deeper labels
 	std::vector<uint64_t> dense_;
 };
 
