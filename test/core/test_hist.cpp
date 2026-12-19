@@ -406,6 +406,99 @@ void TestValidateTree() {
 	CHECK_THROWS(rp::ValidateTree(t));
 }
 
+//! Cells of `c` as (label, count) pairs, for comparing two CellCounts.
+std::vector<std::pair<uint64_t, uint64_t>> Pairs(const rp::CellCounts &c) {
+	std::vector<std::pair<uint64_t, uint64_t>> out;
+	for (const auto &cell : c.Sorted()) {
+		out.emplace_back(cell.label.lo, cell.count);
+	}
+	return out;
+}
+
+void TestDenseCounts() {
+	// labels of depth 12 (4096 cells), 20000 draws, some cells hit many times
+	const int depth = 12;
+	std::mt19937_64 rng(13);
+	std::uniform_int_distribution<uint64_t> idx(0, (uint64_t(1) << depth) - 1);
+	std::vector<Label> labels(20000);
+	for (auto &l : labels) {
+		const uint64_t i = idx(rng) % 512 < 64 ? idx(rng) % 8 : idx(rng); // a few hot cells
+		l = Label {0, (uint64_t(1) << depth) + i};
+	}
+	rp::CellCounts sparse;          // never dense
+	rp::CellCounts dense(depth, 1); // dense from the first cell
+	rp::CellCounts adaptive(depth); // switches at 4096 / 8 = 512 distinct cells
+	for (const auto &l : labels) {
+		sparse.Add(l);
+		dense.Add(l);
+		adaptive.Add(l);
+	}
+	CHECK(!sparse.IsDense() && dense.IsDense() && adaptive.IsDense());
+	CHECK(Pairs(sparse) == Pairs(dense) && Pairs(sparse) == Pairs(adaptive));
+	CHECK(sparse.Distinct() == dense.Distinct() && sparse.Distinct() == adaptive.Distinct());
+	// a state that stays small stays a map
+	rp::CellCounts small(depth);
+	for (int i = 0; i < 100; i++) {
+		small.Add(labels[size_t(i)]);
+	}
+	CHECK(!small.IsDense());
+
+	// merges in every combination of modes give the same cells, in any split
+	for (int mode = 0; mode < 4; mode++) {
+		rp::CellCounts a(depth, mode & 1 ? 1 : UINT64_MAX), b(depth, mode & 2 ? 1 : UINT64_MAX);
+		for (size_t i = 0; i < labels.size(); i++) {
+			(i % 3 ? a : b).Add(labels[i]);
+		}
+		a.skipped = 2;
+		b.skipped = 3;
+		a.Merge(b);
+		CHECK(Pairs(a) == Pairs(sparse) && a.skipped == 5 && a.Distinct() == sparse.Distinct());
+	}
+	// a map that reaches the threshold through a merge becomes an array
+	rp::CellCounts m1(depth), m2(depth);
+	for (size_t i = 0; i < 300; i++) {
+		m1.Add(Label {0, (uint64_t(1) << depth) + i});
+		m2.Add(Label {0, (uint64_t(1) << depth) + 300 + i});
+	}
+	CHECK(!m1.IsDense() && !m2.IsDense());
+	m1.Merge(m2);
+	CHECK(m1.IsDense() && m1.Distinct() == 600);
+
+	// beyond the cap a state is never dense
+	rp::CellCounts deep(rp::CellCounts::kDenseMaxDepth + 1, 1);
+	deep.Add(Label {0, uint64_t(1) << (rp::CellCounts::kDenseMaxDepth + 1)});
+	CHECK(!deep.IsDense());
+
+	// a label that is not at the state's depth is rejected, not written out of bounds
+	rp::CellCounts d3(3, 1);
+	d3.Add(Label {0, 8});
+	CHECK(d3.IsDense());
+	CHECK_THROWS(d3.Add(Label {0, 16}));
+	CHECK_THROWS(d3.Add(Label {0, 7}));
+	CHECK_THROWS(d3.Add(Label {1, 8}));
+}
+
+void TestCountOverflow() {
+	// a count doubled by merging a state into itself reaches 2^63; one more doubling would wrap to 0 and throws,
+	// in both modes. So does skipped.
+	const int depth = 4;
+	for (uint64_t dense_from : {uint64_t(1), UINT64_MAX}) {
+		rp::CellCounts c(depth, dense_from);
+		c.Add(Label {0, 16});
+		for (int i = 0; i < 63; i++) {
+			rp::CellCounts copy = c;
+			c.Merge(copy);
+		}
+		CHECK(c.Sorted().size() == 1 && c.Sorted()[0].count == uint64_t(1) << 63);
+		rp::CellCounts copy = c;
+		CHECK_THROWS(c.Merge(copy));
+		rp::CellCounts a(depth, dense_from), b(depth, dense_from);
+		a.skipped = UINT64_MAX;
+		b.skipped = 1;
+		CHECK_THROWS(a.Merge(b));
+	}
+}
+
 } // namespace
 
 void RunHistTests() {
@@ -420,4 +513,6 @@ void RunHistTests() {
 	TestFormat();
 	TestCorruption();
 	TestValidateTree();
+	TestDenseCounts();
+	TestCountOverflow();
 }

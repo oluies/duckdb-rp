@@ -5,8 +5,9 @@
 // bind (to fold lo, hi, D, priority and threshold once and reject bad ones before the scan), and no way to
 // check for query interrupts. The STRUCT is still written by the C-API codec, as in duck-emeans.
 //
-// State: depth-D label -> count (rp::CellCounts), heap-allocated. Combine adds counts per label, so the result
-// is the same on any number of threads; finalize sorts the cells and builds the tree.
+// State: depth-D label -> count (rp::CellCounts), heap-allocated: a hash map that becomes a dense array of 2^D
+// counters once it holds 2^D / 8 cells (D <= 26). Combine adds counts per label, so the result is the same on any
+// number of threads; finalize sorts the cells and builds the tree.
 #include "duckdb.h"
 #include "duckdb.hpp"
 #include "duckdb/common/exception.hpp"
@@ -104,15 +105,15 @@ void Initialize(AggregateStateInput &, data_ptr_t *states, idx_t count) {
 	}
 }
 
-rp::CellCounts &Counts(HistState &state) {
+rp::CellCounts &Counts(HistState &state, const HistBindData &bound) {
 	if (!state.counts) {
-		state.counts = new rp::CellCounts();
+		state.counts = new rp::CellCounts(bound.paving.depth);
 	}
 	return *state.counts;
 }
 
 void CheckMaxCells(const rp::CellCounts &counts, uint64_t max_cells) {
-	if (max_cells && counts.counts.size() > max_cells) {
+	if (max_cells && counts.Distinct() > max_cells) {
 		throw InvalidInputException("rp_histogram: more than rp_max_cells = %llu distinct depth-D cells; use "
 		                            "rp_histogram_stream, a smaller D, or raise rp_max_cells",
 		                            max_cells);
@@ -147,7 +148,7 @@ void Update(Vector inputs[], AggregateInputData &aggr, idx_t, Vector &state_vect
 		if (!x.IsValid()) {
 			continue;
 		}
-		auto &counts = Counts(*states[i].GetValue());
+		auto &counts = Counts(*states[i].GetValue(), bound);
 		rp::Label label;
 		if (ReadPoint(x, point) && rp::CellOf(bound.paving, point.data(), work.data(), &label)) {
 			counts.Add(label);
@@ -173,7 +174,11 @@ void Combine(Vector &source, Vector &target, AggregateInputData &aggr, idx_t cou
 			src.counts = nullptr;
 			continue;
 		}
-		Counts(tgt).Merge(*src.counts);
+		try {
+			Counts(tgt, Bound(aggr)).Merge(*src.counts);
+		} catch (const rp::Error &e) {
+			throw InvalidInputException("rp_histogram: %s", e.what());
+		}
 		CheckMaxCells(*tgt.counts, Bound(aggr).max_cells);
 	}
 }

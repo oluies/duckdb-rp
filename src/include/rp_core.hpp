@@ -58,8 +58,15 @@ struct Label {
 	}
 };
 
+// The hash multiplies and wraps on purpose; clang's unsigned-integer-overflow check (make test_core) is told so.
+#if defined(__clang__)
+#define RP_WRAPS_ON_PURPOSE __attribute__((no_sanitize("unsigned-integer-overflow")))
+#else
+#define RP_WRAPS_ON_PURPOSE
+#endif
+
 struct LabelHash {
-	size_t operator()(const Label &l) const {
+	RP_WRAPS_ON_PURPOSE size_t operator()(const Label &l) const {
 		uint64_t h = l.lo * 0x9E3779B97F4A7C15ULL ^ (l.hi + 0x632BE59BD9B4E019ULL + (l.lo >> 29u));
 		return static_cast<size_t>(h ^ (h >> 31u));
 	}

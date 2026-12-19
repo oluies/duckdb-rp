@@ -389,16 +389,22 @@ Both give the same histogram, byte for byte (`test/sql/rp_stream.test`). They di
 (label_D, count) table lives while it is counted.
 
 - **`rp_histogram` (aggregate).** Each thread's partial state is a hash map from label to count on the C++
-  heap (about 50-60 bytes per distinct cell). It is fast and works with `GROUP BY` and in any query, but that
-  memory is **not** counted by `memory_limit` and cannot spill, and partial states are combined in memory.
-  Use it when the distinct cells are far fewer than the rows: low d, moderate D, or a large SEB threshold
-  with D chosen to match. `SET rp_max_cells = N` makes a state that grows past N cells fail cleanly instead of
-  exhausting memory.
+  heap (about 50-60 bytes per distinct cell). For D <= 26 a state that reaches 2^D / 8 distinct cells becomes a
+  dense array of 2^D 64-bit counters, indexed by label - 2^D: no hashing, at most 512 MiB, and no larger than
+  the map it replaces. Many small states (`GROUP BY`) stay maps. It is fast and works with `GROUP BY` and in
+  any query, but its memory is **not** counted by `memory_limit` and cannot spill, and partial states are
+  combined in memory (with checked additions: a count that would wrap throws). Use it when the distinct cells
+  are far fewer than the rows, or whenever D <= 26: there it was 1.8 to 3.7 times faster than before the dense
+  array, and as fast as or faster than `rp_histogram_stream` with less memory (uniform 10D at D = 24, 10^8
+  points: 20.8 s to 5.6 s; uniform 2D at D = 20, 10^9: 42 s to 23 s, 1.5 to 0.5 GB). `SET rp_max_cells = N`
+  makes a state that grows past N cells fail cleanly instead of exhausting memory.
 - **`rp_histogram_stream(query, lo, hi, D, ...)` (table function).** DuckDB counts
   `GROUP BY rp_cell(x, lo, hi, D)` and sorts by label, and both of those spill to `temp_directory` under
-  `memory_limit`. Then the sorted counts are streamed into the tree build. Use it when the distinct cells
-  approach n (high d or large D: a 10-dimensional point at D = 100 is almost always alone in its cell), or
-  when the data is larger than memory.
+  `memory_limit`. Then the sorted counts are streamed into the tree build. Use it when D > 26 and the
+  distinct cells approach n (a 10-dimensional point at D = 100 is almost always alone in its cell), or when
+  the data is larger than memory. Its GROUP BY pre-aggregates per thread in small hash tables: with millions of
+  evenly spread cells and billions of rows they barely reduce, and the spill grows with the rows (16.8 M cells
+  from 8.75 * 10^9 rows filled 75 GB). There the aggregate's dense array is the better choice.
 - **Either way the result holds every cell.** The histogram STRUCT carries all depth-D cells (they are
   what makes `rp_merge_states` exact) and all leaves. When distinct cells are close to n, the result alone is
   about 24 bytes per cell plus 44 per leaf, which must fit in memory. Lowering D is the remedy: it bounds the

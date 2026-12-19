@@ -1,0 +1,55 @@
+# name: test/sql/rp_dense.test
+# description: dense counting gives the same histogram as rp_histogram_stream, on any thread count
+# group: [sql]
+
+# A state of more than 2^D / 8 cells (D <= 26) becomes an array of 2^D counters. rp_histogram_stream's counts come
+# from DuckDB's GROUP BY and never use that code, so it is an independent reference.
+
+require rp
+
+# 300,000 points in [0, 1]^2 at D = 16: about 65,000 distinct cells, far past 2^16 / 8 = 8192, so dense
+statement ok
+CREATE TABLE pts AS SELECT [(hash(i, 1) % 1000003) / 1000003.0, (hash(i, 2) % 999983) / 999983.0] AS x FROM range(300000) t(i);
+
+statement ok
+CREATE TABLE ref AS SELECT rp_to_blob(h) AS b FROM rp_histogram_stream('SELECT x FROM pts', [0.0, 0.0], [1.0, 1.0], 16, threshold := 50);
+
+statement ok
+SET threads = 1;
+
+query I
+SELECT rp_to_blob(rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16, threshold := 50)) = (SELECT b FROM ref) FROM pts;
+----
+true
+
+statement ok
+SET threads = 8;
+
+query I
+SELECT rp_to_blob(rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16, threshold := 50)) = (SELECT b FROM ref) FROM pts;
+----
+true
+
+# many GROUP BY states, some dense and some not: each equals the histogram of its own rows
+query I
+SELECT bool_and(rp_to_blob(h) = rp_to_blob(r)) FROM (
+  SELECT g, rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 12, threshold := 5) AS h FROM (SELECT x, (rowid % 7) AS g FROM pts) GROUP BY g) a
+JOIN (
+  SELECT g, rp_from_blob(rp_merge_states(rp_to_blob(h1), rp_to_blob(h2))) AS r FROM (
+    SELECT g, rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 12, threshold := 5) FILTER (WHERE rowid % 2 = 0) AS h1,
+              rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 12, threshold := 5) FILTER (WHERE rowid % 2 = 1) AS h2
+    FROM (SELECT x, rowid, (rowid % 7) AS g FROM pts) GROUP BY g)) b USING (g);
+----
+true
+
+# rp_max_cells still bounds the distinct cells of a dense state
+statement ok
+SET rp_max_cells = 1000;
+
+statement error
+SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16) FROM pts;
+----
+more than rp_max_cells = 1000
+
+statement ok
+RESET rp_max_cells;
