@@ -3,8 +3,8 @@
 uniform-mde at 10^8 points (d = 1, 10, 100, 1000), Uniform10D-1TB (8.75e9 training and 3.75e9 validation points),
 Uniform2D-1TB and 2D-LineMixtures-1TB (4.375e10 and 1.875e10 points each), with the notebooks' settings. The points
 are generated in SQL as a function of (row, coordinate, seed), so every pass sees the same points and none is
-stored. They stream into the rp_histogram aggregate for D <= 26, where it counts in a dense array, and into
-rp_histogram_stream for deeper D.
+stored. They stream into the rp_histogram aggregate for D <= 63 (a dense array of counters for D <= 26, flat tables
+merged in parallel for deeper D), and into rp_histogram_stream beyond.
 
 Usage (make examples_fullsize runs them all, about 1 h 25 min on 18 threads):
   uv run --python 3.15 --with duckdb==2.0.1 --with numpy --with pyarrow python -I \
@@ -29,6 +29,7 @@ def notebook_functions(path):
     raise SystemExit("cell not found")
 
 DENSE_MAX_DEPTH = 26  # rp::CellCounts::kDenseMaxDepth
+AGGREGATE_MAX_DEPTH = 63  # labels that fit 64 bits: rp_histogram's flat tables, merged in parallel
 
 def blocks(con, n):
     """A stored table of row blocks, scanned in parallel (range() is a single-threaded source): about 4e6 rows,
@@ -92,11 +93,12 @@ def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print, lo=None,
     box = f"{lo}::DOUBLE[], {hi}::DOUBLE[]"
     t0 = time.perf_counter()
     log(f"== {name}: d {d}, train {n_train:.3g}, validation {n_val:.3g}, depth {depth}, count limit {limit}")
-    # D <= 26: the rp_histogram aggregate, whose state is a dense array of 2^D counters (no spill, fixed memory);
-    # deeper: rp_histogram_stream, which counts with DuckDB's GROUP BY and can spill
-    dense = depth <= DENSE_MAX_DEPTH
-    finest_stage = f"finest: {'rp_histogram (dense)' if dense else 'rp_histogram_stream'} over generated points"
-    val_stage = f"validation: {'rp_histogram cells (dense)' if dense else 'rp_cell + GROUP BY'} over generated points"
+    # D <= 63: the rp_histogram aggregate (a dense array of 2^D counters for D <= 26; deeper, flat tables merged
+    # in parallel at finalize); beyond: rp_histogram_stream, which counts with DuckDB's GROUP BY and can spill
+    dense = depth <= AGGREGATE_MAX_DEPTH
+    how = "dense array" if depth <= DENSE_MAX_DEPTH else "flat tables"
+    finest_stage = f"finest: {f'rp_histogram ({how})' if dense else 'rp_histogram_stream'} over generated points"
+    val_stage = f"validation: {f'rp_histogram cells ({how})' if dense else 'rp_cell + GROUP BY'} over generated points"
     with prof(finest_stage):
         q = make(con, n_train, d, 1)
         if dense:
@@ -133,7 +135,7 @@ def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print, lo=None,
         con.execute("CREATE OR REPLACE TABLE loocv AS SELECT rp_select(h) AS h FROM finest")
     out = {"name": name, "d": d, "n_train": n_train, "n_val": n_val, "depth": depth, "limit": limit,
            "finest": finest_leaves, "cells": cells, "warned": warned, "trace": trace, "skipped": skipped,
-           "counting": "rp_histogram (dense)" if dense else "rp_histogram_stream"}
+           "counting": f"rp_histogram ({how})" if dense else "rp_histogram_stream"}
     for t in ("finest", "mde", "loocv"):
         leaves, err_w, vol, err_u = con.execute(
             f"SELECT count(*), sum(volume * abs(density - 1)), sum(volume), sum(abs(density - 1)) FROM rp_leaves((SELECT h FROM {t}))").fetchone()
