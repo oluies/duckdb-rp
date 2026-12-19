@@ -230,16 +230,32 @@ void rp_write_histogram_null(duckdb_vector out, idx_t row) {
 	duckdb_validity_set_row_invalid(duckdb_vector_get_validity(out), row);
 }
 
-rp::Histogram rp_read_histogram(duckdb_vector in, idx_t row) {
+namespace {
+
+//! Every field but the cells.
+rp::Histogram ReadTree(duckdb_vector in, idx_t row) {
 	rp::Histogram h;
 	h.paving = ReadPaving(in, row);
 	h.params.priority = rp::ParsePriority(ReadString(Child(in, PRIORITY), row, "priority"));
 	h.params.threshold = ReadScalar<double>(Child(in, THRESHOLD), row, "threshold");
 	h.n = uint64_t(ReadCount(in, row, N, "n"));
 	h.skipped = uint64_t(ReadCount(in, row, N_SKIPPED, "n_skipped"));
-	h.cells = ReadPairs<rp::Cell>(Child(in, CELLS), row, CELL_COUNT, "cells");
 	h.leaves = ReadPairs<rp::Leaf>(Child(in, LEAVES), row, LEAF_COUNT, "leaves");
+	return h;
+}
+
+} // namespace
+
+rp::Histogram rp_read_histogram(duckdb_vector in, idx_t row) {
+	rp::Histogram h = ReadTree(in, row);
+	h.cells = ReadPairs<rp::Cell>(Child(in, CELLS), row, CELL_COUNT, "cells");
 	rp::Validate(h);
+	return h;
+}
+
+rp::Histogram rp_read_histogram_tree(duckdb_vector in, idx_t row) {
+	rp::Histogram h = ReadTree(in, row);
+	rp::ValidateTree(h);
 	return h;
 }
 
@@ -304,11 +320,9 @@ bool HeaderEqual(duckdb_vector in, idx_t row, const rp::Histogram &h) {
 
 } // namespace
 
-bool rp_histogram_row_equals(duckdb_vector in, idx_t row, const rp::Histogram &h) {
-	// the leaves first: far fewer than the cells, and they differ whenever the tree does
+bool rp_histogram_row_same_tree(duckdb_vector in, idx_t row, const rp::Histogram &h) {
 	return !rp_row_is_null(in, row) && HeaderEqual(in, row, h) && DoublesEqual(Child(in, LO), row, h.paving.lo) &&
-	       DoublesEqual(Child(in, HI), row, h.paving.hi) && PairsEqual(Child(in, LEAVES), row, LEAF_COUNT, h.leaves) &&
-	       PairsEqual(Child(in, CELLS), row, CELL_COUNT, h.cells);
+	       DoublesEqual(Child(in, HI), row, h.paving.hi) && PairsEqual(Child(in, LEAVES), row, LEAF_COUNT, h.leaves);
 }
 
 bool rp_histogram_header_equals(duckdb_vector in, idx_t row, const rp::Histogram &h) {

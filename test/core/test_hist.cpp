@@ -366,6 +366,46 @@ void TestCorruption() {
 	CHECK_THROWS(rp::CheckLeaves({Cell {deep, 1}}, {Leaf {deep, 1}, Leaf {Label {0, 0}, 1}}, 127));
 }
 
+void TestValidateTree() {
+	// the tree alone, without the cells (rp_density reads no cells): a valid tree passes with no cells at all
+	auto h = Four(P(Priority::SEB, 1));
+	h.cells.clear();
+	rp::ValidateTree(h);
+	// leaf counts must sum to n
+	auto t = h;
+	t.n++;
+	CHECK_THROWS(rp::ValidateTree(t));
+	// leaves out of order or missing are caught by the sum or the order
+	t = h;
+	std::swap(t.leaves[0], t.leaves[1]);
+	CHECK_THROWS(rp::ValidateTree(t));
+	// overlapping leaves whose counts add up to n: leaf 2 then the root (D = 1)
+	double lo1 = 0, hi1 = 1;
+	rp::Histogram o;
+	o.paving = Paving::Make(&lo1, &hi1, 1, 1);
+	o.leaves = {Leaf {Label {0, 2}, 1}, Leaf {Label::Root(), 1}};
+	o.n = 2;
+	CHECK_THROWS(rp::ValidateTree(o));
+	o.leaves = {Leaf {Label {0, 2}, 1}, Leaf {Label {0, 3}, 1}}; // siblings are fine
+	rp::ValidateTree(o);
+	// a NaN threshold, an empty leaf, counts that wrap around 64 bits, n beyond BIGINT
+	t = o;
+	t.params.threshold = std::nan("");
+	CHECK_THROWS(rp::ValidateTree(t));
+	t = o;
+	t.leaves[0].count = 0;
+	t.n = 1;
+	CHECK_THROWS(rp::ValidateTree(t));
+	t = o;
+	t.leaves = {Leaf {Label {0, 2}, UINT64_MAX}, Leaf {Label {0, 3}, 2}};
+	t.n = 1;
+	CHECK_THROWS(rp::ValidateTree(t));
+	t = o;
+	t.leaves = {Leaf {Label {0, 2}, uint64_t(1) << 63}};
+	t.n = uint64_t(1) << 63;
+	CHECK_THROWS(rp::ValidateTree(t));
+}
+
 } // namespace
 
 void RunHistTests() {
@@ -379,4 +419,5 @@ void RunHistTests() {
 	TestMergeOrder();
 	TestFormat();
 	TestCorruption();
+	TestValidateTree();
 }

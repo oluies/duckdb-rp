@@ -173,16 +173,19 @@ static size_t ConsumeLeaf(const std::vector<Cell> &cells, size_t i, const Leaf &
 	return i;
 }
 
+//! Leaf j is valid and starts after leaf j - 1 ends: otherwise leaves could overlap (a leaf and its ancestor).
+static void CheckLeafInOrder(const std::vector<Leaf> &leaves, size_t j, int max_depth) {
+	CheckLeaf(leaves[j], max_depth); // before any range is computed from its label
+	if (j && !(LastDescendant(leaves[j - 1].label, max_depth) < leaves[j].label.Shl(max_depth - leaves[j].Depth()))) {
+		throw Error("rp: leaves overlap or are out of order");
+	}
+}
+
 void CheckLeaves(const std::vector<Cell> &cells, const std::vector<Leaf> &leaves, int max_depth) {
-	// cells are sorted and leaves left to right, so each leaf consumes the next run of cells; each leaf must
-	// start after the previous one ends, or leaves could overlap (a leaf and its ancestor) and still add up
+	// cells are sorted and leaves left to right, so each leaf consumes the next run of cells
 	size_t i = 0;
 	for (size_t j = 0; j < leaves.size(); j++) {
-		CheckLeaf(leaves[j], max_depth); // before any range is computed from its label
-		if (j &&
-		    !(LastDescendant(leaves[j - 1].label, max_depth) < leaves[j].label.Shl(max_depth - leaves[j].Depth()))) {
-			throw Error("rp: leaves overlap or are out of order");
-		}
+		CheckLeafInOrder(leaves, j, max_depth);
 		i = ConsumeLeaf(cells, i, leaves[j], max_depth);
 	}
 	if (i != cells.size()) {
@@ -223,6 +226,23 @@ void Validate(const Histogram &h) {
 	}
 	CheckCells(h.cells, h.paving.depth, h.n);
 	CheckLeaves(h.cells, h.leaves, h.paving.depth);
+}
+
+void ValidateTree(const Histogram &h) {
+	if (std::isnan(h.params.threshold)) {
+		throw Error("rp: threshold must not be NaN");
+	}
+	uint64_t sum = 0;
+	for (size_t j = 0; j < h.leaves.size(); j++) {
+		CheckLeafInOrder(h.leaves, j, h.paving.depth);
+		sum = AddCounts(sum, h.leaves[j].count);
+	}
+	if (sum != h.n) {
+		throw Error("rp: leaf counts do not sum to n");
+	}
+	if (h.n > uint64_t(INT64_MAX)) {
+		throw Error("rp: n exceeds the BIGINT range of the histogram STRUCT");
+	}
 }
 
 LeafIndex::LeafIndex(const Histogram &h) : h_(h) {
