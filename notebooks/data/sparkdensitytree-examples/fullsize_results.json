@@ -231,7 +231,7 @@
    "17 .. 3 leaves (15): best 4 leaves, delta 2.08e-05"
   ],
   "skipped": 0,
-  "counting": "rp_histogram (dense)",
+  "counting": "rp_histogram (dense array)",
   "mde": {
    "leaves": 4,
    "l1": 1.963382857139706e-05,
@@ -243,21 +243,21 @@
    "sum_abs": 6.087131428567094e-05
   },
   "profile": {
-   "finest: rp_histogram (dense) over generated points": 225.73131195799215,
-   "validation: rp_histogram cells (dense) over generated points": 98.74584074999439,
-   "path: nodes of the finest tree (SQL)": 0.300516332994448,
-   "path: merge ranks (Python heap)": 0.2680149999941932,
-   "path: node table to DuckDB": 0.024764707995927893,
-   "check: path state vs rp's tree at 2c": 0.4918272499926388,
-   "MDE: candidate leaves (SQL)": 0.1097031240205979,
-   "MDE: atoms (SQL)": 0.7878392910206458,
-   "MDE: validation cells to atoms (SQL)": 0.4316422089614207,
-   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 0.2667141670099227,
-   "LOO-CV: rp_select": 0.25806529200053774
+   "finest: rp_histogram (dense array) over generated points": 208.01046345799114,
+   "validation: rp_histogram cells (dense array) over generated points": 86.69685712500359,
+   "path: nodes of the finest tree (SQL)": 0.30407112500688527,
+   "path: merge ranks (Python heap)": 0.24968845798866823,
+   "path: node table to DuckDB": 0.025268917001085356,
+   "check: path state vs rp's tree at 2c": 0.4808510419970844,
+   "MDE: candidate leaves (SQL)": 0.10986470800708048,
+   "MDE: atoms (SQL)": 0.7886175830208231,
+   "MDE: validation cells to atoms (SQL)": 0.42308666597818956,
+   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 0.2634671260311734,
+   "LOO-CV: rp_select": 0.2565791660017567
   },
-  "total": 327.8485457079951,
+  "total": 298.0648752910056,
   "threads": 18,
-  "peak_rss_gb": 1.4,
+  "peak_rss_gb": 1.3,
   "machine": "Darwin arm64, 18 cores"
  },
  "Uniform2D-1TB": {
@@ -285,7 +285,7 @@
    "28 .. 16 leaves (13): best 19 leaves, delta 4.35e-06"
   ],
   "skipped": 0,
-  "counting": "rp_histogram (dense)",
+  "counting": "rp_histogram (dense array)",
   "mde": {
    "leaves": 19,
    "l1": 1.1010605714293492e-05,
@@ -297,21 +297,21 @@
    "sum_abs": 0.0
   },
   "profile": {
-   "finest: rp_histogram (dense) over generated points": 983.9284445830126,
-   "validation: rp_histogram cells (dense) over generated points": 415.29930704200524,
-   "path: nodes of the finest tree (SQL)": 1.1251051250001183,
-   "path: merge ranks (Python heap)": 1.8504324170062318,
-   "path: node table to DuckDB": 0.03308641701005399,
-   "check: path state vs rp's tree at 2c": 0.6943356249976205,
-   "MDE: candidate leaves (SQL)": 0.16648974998679478,
-   "MDE: atoms (SQL)": 3.1771495420107385,
-   "MDE: validation cells to atoms (SQL)": 1.1182748340215767,
-   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 1.05666512400785,
-   "LOO-CV: rp_select": 1.0991956670040963
+   "finest: rp_histogram (dense array) over generated points": 892.9811444170045,
+   "validation: rp_histogram cells (dense array) over generated points": 401.59154012499494,
+   "path: nodes of the finest tree (SQL)": 1.8203039579966571,
+   "path: merge ranks (Python heap)": 2.7336134999932256,
+   "path: node table to DuckDB": 0.058094458989216946,
+   "check: path state vs rp's tree at 2c": 1.0298833749984624,
+   "MDE: candidate leaves (SQL)": 0.19825345899153035,
+   "MDE: atoms (SQL)": 3.7733766669844044,
+   "MDE: validation cells to atoms (SQL)": 1.396689080997021,
+   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 1.0692899980203947,
+   "LOO-CV: rp_select": 1.237806791003095
   },
-  "total": 1410.7696347919991,
+  "total": 1309.4584074580052,
   "threads": 18,
-  "peak_rss_gb": 3.0,
+  "peak_rss_gb": 2.9,
   "machine": "Darwin arm64, 18 cores"
  },
  "2D-LineMixtures-1TB": {
@@ -339,7 +339,7 @@
    "588488 .. 588472 leaves (17): best 588476 leaves, delta 5.32e-08"
   ],
   "skipped": 1,
-  "counting": "rp_histogram (dense)",
+  "counting": "rp_histogram (dense array)",
   "mde": {
    "leaves": 588476,
    "l1": 0.0061975747665717965,
@@ -351,21 +351,21 @@
    "sum_abs": null
   },
   "profile": {
-   "finest: rp_histogram (dense) over generated points": 1737.3579795410042,
-   "validation: rp_histogram cells (dense) over generated points": 755.8140918749996,
-   "path: nodes of the finest tree (SQL)": 2.3007632499939064,
-   "path: merge ranks (Python heap)": 2.8673044169991044,
-   "path: node table to DuckDB": 0.03401816700352356,
-   "check: path state vs rp's tree at 2c": 2.258692792005604,
-   "MDE: candidate leaves (SQL)": 0.9215344579861267,
-   "MDE: atoms (SQL)": 23.39239054302743,
-   "MDE: validation cells to atoms (SQL)": 9.750675208008033,
-   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 3.2154259579983773,
-   "LOO-CV: rp_select": 1.5881852919992525
+   "finest: rp_histogram (dense array) over generated points": 1643.6495390839991,
+   "validation: rp_histogram cells (dense array) over generated points": 661.247129542011,
+   "path: nodes of the finest tree (SQL)": 2.0460205000126734,
+   "path: merge ranks (Python heap)": 3.081740959009039,
+   "path: node table to DuckDB": 0.032784166003693826,
+   "check: path state vs rp's tree at 2c": 2.527125167005579,
+   "MDE: candidate leaves (SQL)": 0.8881118330173194,
+   "MDE: atoms (SQL)": 23.279739997989964,
+   "MDE: validation cells to atoms (SQL)": 9.577767998969648,
+   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 3.0808049570041476,
+   "LOO-CV: rp_select": 1.6922835830046097
   },
-  "total": 2545.184481084012,
+  "total": 2357.206116791989,
   "threads": 18,
-  "peak_rss_gb": 6.6,
+  "peak_rss_gb": 4.8,
   "machine": "Darwin arm64, 18 cores"
  }
 }
