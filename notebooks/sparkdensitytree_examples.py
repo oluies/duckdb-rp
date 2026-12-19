@@ -854,7 +854,7 @@ def _(mo):
     ## Full-size runs
 
     Four of the examples also ran at their full size, with `notebooks/sparkdensitytree_fullsize.py`
-    (`make examples_fullsize`, about 1 h 20 min on 18 threads). They take too long for `make examples`, so
+    (`make examples_fullsize`, about 1 h 15 min on 18 threads). They take too long for `make examples`, so
     this section shows their recorded results, read from
     `notebooks/data/sparkdensitytree-examples/fullsize_results.json`.
 
