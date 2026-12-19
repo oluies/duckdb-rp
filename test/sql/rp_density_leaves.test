@@ -34,7 +34,8 @@ SELECT list(rp_density(h, [x]) ORDER BY x) FROM h, (VALUES (0.0), (0.2), (0.3), 
 ----
 [4.0, 0.0, 1.0, 0.5]
 
-# histograms that differ only in the root box, or only in the cells, are told apart row by row; with the default
+# histograms that differ only in the root box are told apart row by row; ones that differ only in the cells (C, A)
+# share their tree and so their density, which rp_density reads without the cells; with the default
 # threshold 10 each is its root alone: A [0,1] 4/(4*1) = 1; B [0,2] 4/(4*2) = 0.5; C other points 1; D = A
 query I
 WITH a AS (SELECT * FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x)), c AS (SELECT * FROM (VALUES (0.1), (0.2), (0.3), (0.4)) t(x)),
@@ -154,9 +155,34 @@ SELECT * FROM rp_leaves({'dim': 1, 'max_depth': 1, 'lo': [0.0], 'hi': [1.0], 'pr
 ----
 do not sum to n
 
-statement error
+# rp_density reads no cells: leaves that do not cover the cells, but are a valid tree on their own, give the
+# tree's density ((2 / 2) / 0.5 = 2 at 0.5); rp_to_blob, which reads the cells, rejects them
+query I
 SELECT rp_density({'dim': 1, 'max_depth': 1, 'lo': [0.0], 'hi': [1.0], 'priority': 'seb', 'threshold': 10.0,
                    'n': 2, 'n_skipped': 0, 'cells': [{'label': 2::UHUGEINT, 'count': 2}],
                    'leaves': [{'label': 3::UHUGEINT, 'depth': 1, 'count': 2, 'volume': 0.5, 'density': 2.0}]}, [0.5]);
 ----
+2.0
+
+statement error
+SELECT rp_to_blob({'dim': 1, 'max_depth': 1, 'lo': [0.0], 'hi': [1.0], 'priority': 'seb', 'threshold': 10.0,
+                   'n': 2, 'n_skipped': 0, 'cells': [{'label': 2::UHUGEINT, 'count': 2}],
+                   'leaves': [{'label': 3::UHUGEINT, 'depth': 1, 'count': 2, 'volume': 0.5, 'density': 2.0}]});
+----
 leaves do not partition the cells
+
+# rp_density still validates the tree it reads: leaf counts that do not sum to n, and overlapping leaves
+statement error
+SELECT rp_density({'dim': 1, 'max_depth': 1, 'lo': [0.0], 'hi': [1.0], 'priority': 'seb', 'threshold': 10.0,
+                   'n': 3, 'n_skipped': 0, 'cells': [{'label': 3::UHUGEINT, 'count': 2}],
+                   'leaves': [{'label': 3::UHUGEINT, 'depth': 1, 'count': 2, 'volume': 0.5, 'density': 2.0}]}, [0.5]);
+----
+leaf counts do not sum to n
+
+statement error
+SELECT rp_density({'dim': 1, 'max_depth': 1, 'lo': [0.0], 'hi': [1.0], 'priority': 'seb', 'threshold': 10.0,
+                   'n': 2, 'n_skipped': 0, 'cells': [{'label': 2::UHUGEINT, 'count': 1}, {'label': 3::UHUGEINT, 'count': 1}],
+                   'leaves': [{'label': 1::UHUGEINT, 'depth': 0, 'count': 1, 'volume': 1.0, 'density': 1.0},
+                              {'label': 3::UHUGEINT, 'depth': 1, 'count': 1, 'volume': 0.5, 'density': 2.0}]}, [0.5]);
+----
+leaves overlap or are out of order

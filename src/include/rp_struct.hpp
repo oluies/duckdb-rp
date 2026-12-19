@@ -27,9 +27,14 @@ rp::Histogram rp_read_histogram(duckdb_vector in, idx_t row);
 //! Whether `row` of the vector is NULL.
 bool rp_row_is_null(duckdb_vector v, idx_t row);
 
-//! Whether `row` of a flat histogram STRUCT vector holds exactly `h` (every stored field; derived ones ignored).
-//! A sequential read without allocation, to reuse a parsed histogram across chunks. False on any NULL.
-bool rp_histogram_row_equals(duckdb_vector in, idx_t row, const rp::Histogram &h);
+//! Reads the histogram at `row` without its cells (left empty) and validates only its tree (rp::ValidateTree):
+//! for functions that read no cells (rp_density), so a histogram of millions of cells costs only its leaves.
+rp::Histogram rp_read_histogram_tree(duckdb_vector in, idx_t row);
+
+//! Whether `row` of a flat histogram STRUCT vector holds h's tree: the same header, root box and leaves (cells are
+//! not compared; derived fields are ignored). A sequential read without allocation, to reuse a histogram read
+//! with rp_read_histogram_tree across chunks. False on any NULL.
+bool rp_histogram_row_same_tree(duckdb_vector in, idx_t row, const rp::Histogram &h);
 
 //! LIST(STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)); caller destroys it.
 duckdb_logical_type rp_leaf_list_type();

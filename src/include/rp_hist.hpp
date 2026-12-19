@@ -122,6 +122,10 @@ Histogram MergeHistograms(const Histogram &a, const Histogram &b, const Interrup
 //! at depth D, non-empty and summing to n, and leaves partitioning them. Throws Error.
 void Validate(const Histogram &h);
 
+//! Checks only the tree of a histogram whose cells were not read (rp_density): finite threshold, leaves valid, left
+//! to right without overlap, their counts summing to n. Enough for DensityAt, which reads no cells. Throws Error.
+void ValidateTree(const Histogram &h);
+
 //! Versioned little-endian binary format (FORMAT.md). Round-trips exactly.
 std::string Serialize(const Histogram &h);
 //! Parses and fully validates; throws Error on any malformed input.

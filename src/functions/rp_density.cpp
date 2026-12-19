@@ -2,9 +2,14 @@
 // 0 in empty regions and outside the root box; NULL for a NULL h or x, a NULL or NaN coordinate.
 // A dimension mismatch is an error.
 //
+// The density depends on the root box, n and the leaves only, so rp_density reads and validates only those
+// (rp_read_histogram_tree, rp::ValidateTree), never the depth-D cells, which can number in the millions. A
+// histogram whose cells are malformed but whose tree is valid gets its densities here; rp_leaves, rp_select and
+// rp_to_blob, which read the cells, reject it.
+//
 // h is usually one histogram for all rows (a constant, or a scalar subquery joined in). Each thread keeps the
-// histogram it parsed last (scalar function init state) and, per chunk, only compares the row's STRUCT with it
-// field by field (rp_histogram_row_equals); it parses and validates again only when the histogram changes.
+// histogram it read last (scalar function init state) and, per chunk, only compares the row's header, root box
+// and leaves with it (rp_histogram_row_same_tree); it reads and validates again only when the tree changes.
 // There is no bind-time fold: the C API's bind copies the argument expression, which fails for a scalar
 // subquery ("Cannot copy BoundSubqueryExpression").
 #include "duckdb.h"
@@ -23,8 +28,8 @@ struct LocalState {
 	std::unique_ptr<rp::Histogram> h;
 	std::unique_ptr<rp::LeafIndex> index;
 	std::vector<double> work;
-	//! The list entries (lo, hi, cells, leaves) of the row it was last matched on, within the current chunk.
-	duckdb_list_entry entries[4] {};
+	//! The list entries (lo, hi, leaves) of the row it was last matched on, within the current chunk.
+	duckdb_list_entry entries[3] {};
 	bool matched_in_chunk = false;
 
 	void NewChunk() {
@@ -32,23 +37,23 @@ struct LocalState {
 	}
 	//! The histogram at `row`, parsed only when it differs from the cached one.
 	const rp::Histogram &Get(duckdb_vector hv, idx_t row) {
-		static const idx_t kLists[4] = {2, 3, 8, 9}; // lo, hi, cells, leaves
-		duckdb_list_entry now[4];
+		static const idx_t kLists[3] = {2, 3, 9}; // lo, hi, leaves
+		duckdb_list_entry now[3];
 		bool same = matched_in_chunk;
-		for (idx_t f = 0; f < 4; f++) {
+		for (idx_t f = 0; f < 3; f++) {
 			now[f] = Entry(hv, kLists[f], row);
 			same = same && Same(now[f], entries[f]);
 		}
 		// the same list data as the previous row, and the same header: the same histogram (a flattened constant)
-		if (!(same && rp_histogram_header_equals(hv, row, *h)) && (!h || !rp_histogram_row_equals(hv, row, *h))) {
+		if (!(same && rp_histogram_header_equals(hv, row, *h)) && (!h || !rp_histogram_row_same_tree(hv, row, *h))) {
 			// parse into locals first: if this row is malformed and throws, the cache keeps the previous histogram
 			// and its index together (TRY() re-runs the state row by row after an error)
-			std::unique_ptr<rp::Histogram> parsed(new rp::Histogram(rp_read_histogram(hv, row)));
+			std::unique_ptr<rp::Histogram> parsed(new rp::Histogram(rp_read_histogram_tree(hv, row)));
 			std::unique_ptr<rp::LeafIndex> parsed_index(new rp::LeafIndex(*parsed));
 			index = std::move(parsed_index);
 			h = std::move(parsed);
 		}
-		std::copy(now, now + 4, entries);
+		std::copy(now, now + 3, entries);
 		matched_in_chunk = true;
 		return *h;
 	}
