@@ -1,0 +1,212 @@
+{
+ "uniform-mde d=1 n=1e+08": {
+  "name": "uniform-mde d=1 n=1e+08",
+  "d": 1,
+  "n_train": 100000000,
+  "n_val": 20000000,
+  "depth": 54,
+  "limit": 6500,
+  "finest": {
+   "leaves": 16384,
+   "l1": 0.010248489687499942,
+   "sum_abs": 167.91125503999905
+  },
+  "cells": 99999999,
+  "warned": false,
+  "mde": {
+   "leaves": 2,
+   "l1": 5.505999999999567e-05,
+   "sum_abs": 0.00011011999999999134
+  },
+  "loocv": {
+   "leaves": 1,
+   "l1": 0.0,
+   "sum_abs": 0.0
+  },
+  "profile": {
+   "finest: rp_histogram_stream over generated points": 18.951678459001414,
+   "validation: rp_cell + GROUP BY over generated points": 6.998509291996015,
+   "path: nodes of the finest tree (SQL)": 8.888020207996306,
+   "path: merge ranks (Python heap)": 0.019610374998592306,
+   "path: node table to DuckDB": 0.07914879099553218,
+   "check: path state vs rp's tree at 2c": 53.66603716700047,
+   "MDE: candidate leaves (SQL)": 0.04816024899628246,
+   "MDE: atoms (SQL)": 0.18254770898784045,
+   "MDE: validation cells to atoms (SQL)": 6.728472498005431,
+   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 0.04048366699134931,
+   "LOO-CV: rp_select": 15.481399583004531
+  },
+  "total": 144.28674629099987,
+  "threads": 18,
+  "machine": "Darwin arm64, 18 cores",
+  "peak_rss_gb": 23.6
+ },
+ "uniform-mde d=10 n=1e+08": {
+  "name": "uniform-mde d=10 n=1e+08",
+  "d": 10,
+  "n_train": 100000000,
+  "n_val": 20000000,
+  "depth": 54,
+  "limit": 6500,
+  "finest": {
+   "leaves": 16384,
+   "l1": 0.01025966968749987,
+   "sum_abs": 168.09442815999788
+  },
+  "cells": 100000000,
+  "warned": false,
+  "mde": {
+   "leaves": 16,
+   "l1": 0.0002050200000000002,
+   "sum_abs": 0.0032803200000000032
+  },
+  "loocv": {
+   "leaves": 1,
+   "l1": 0.0,
+   "sum_abs": 0.0
+  },
+  "profile": {
+   "finest: rp_histogram_stream over generated points": 17.24729141699936,
+   "validation: rp_cell + GROUP BY over generated points": 5.609749874995032,
+   "path: nodes of the finest tree (SQL)": 6.005427750002127,
+   "path: merge ranks (Python heap)": 0.01901920799718937,
+   "path: node table to DuckDB": 0.05056916600005934,
+   "check: path state vs rp's tree at 2c": 50.27971591700043,
+   "MDE: candidate leaves (SQL)": 0.0428072520007845,
+   "MDE: atoms (SQL)": 0.15765258399187587,
+   "MDE: validation cells to atoms (SQL)": 5.548454707990459,
+   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 0.03713691500161076,
+   "LOO-CV: rp_select": 15.646392000002379
+  },
+  "total": 131.36600395799906,
+  "threads": 18,
+  "machine": "Darwin arm64, 18 cores",
+  "peak_rss_gb": 23.2
+ },
+ "uniform-mde d=100 n=1e+08": {
+  "name": "uniform-mde d=100 n=1e+08",
+  "d": 100,
+  "n_train": 100000000,
+  "n_val": 20000000,
+  "depth": 54,
+  "limit": 6500,
+  "finest": {
+   "leaves": 16384,
+   "l1": 0.010133624999999896,
+   "sum_abs": 166.0293119999983
+  },
+  "cells": 100000000,
+  "warned": false,
+  "mde": {
+   "leaves": 16,
+   "l1": 0.0002050200000000002,
+   "sum_abs": 0.0032803200000000032
+  },
+  "loocv": {
+   "leaves": 1,
+   "l1": 0.0,
+   "sum_abs": 0.0
+  },
+  "profile": {
+   "finest: rp_histogram_stream over generated points": 41.69696637499874,
+   "validation: rp_cell + GROUP BY over generated points": 8.602050375004183,
+   "path: nodes of the finest tree (SQL)": 5.917794582994247,
+   "path: merge ranks (Python heap)": 0.019473041997116525,
+   "path: node table to DuckDB": 0.05424095800117357,
+   "check: path state vs rp's tree at 2c": 48.0792329169999,
+   "MDE: candidate leaves (SQL)": 0.04242250099196099,
+   "MDE: atoms (SQL)": 0.1567179169942392,
+   "MDE: validation cells to atoms (SQL)": 5.3503107510114205,
+   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 0.03528283401101362,
+   "LOO-CV: rp_select": 15.012415584002156
+  },
+  "total": 155.95025608300057,
+  "threads": 18,
+  "machine": "Darwin arm64, 18 cores",
+  "peak_rss_gb": 24.1
+ },
+ "uniform-mde d=1000 n=1e+08": {
+  "name": "uniform-mde d=1000 n=1e+08",
+  "d": 1000,
+  "n_train": 100000000,
+  "n_val": 20000000,
+  "depth": 54,
+  "limit": 6500,
+  "finest": {
+   "leaves": 16384,
+   "l1": 0.010133624999999896,
+   "sum_abs": 166.0293119999983
+  },
+  "cells": 100000000,
+  "warned": false,
+  "mde": {
+   "leaves": 16,
+   "l1": 0.0002050200000000002,
+   "sum_abs": 0.0032803200000000032
+  },
+  "loocv": {
+   "leaves": 1,
+   "l1": 0.0,
+   "sum_abs": 0.0
+  },
+  "profile": {
+   "finest: rp_histogram_stream over generated points": 277.3999229999972,
+   "validation: rp_cell + GROUP BY over generated points": 34.37090070800332,
+   "path: nodes of the finest tree (SQL)": 6.226904666997143,
+   "path: merge ranks (Python heap)": 0.020369707999634556,
+   "path: node table to DuckDB": 0.04693666600360302,
+   "check: path state vs rp's tree at 2c": 43.06006995799544,
+   "MDE: candidate leaves (SQL)": 0.038611456999205984,
+   "MDE: atoms (SQL)": 0.14564466699084733,
+   "MDE: validation cells to atoms (SQL)": 4.567002916010097,
+   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 0.03481029200338526,
+   "LOO-CV: rp_select": 14.298609541998303
+  },
+  "total": 410.4693124999976,
+  "threads": 18,
+  "machine": "Darwin arm64, 18 cores",
+  "peak_rss_gb": 31.2
+ },
+ "Uniform10D-1TB": {
+  "name": "Uniform10D-1TB n=8.75e+09",
+  "d": 10,
+  "n_train": 8750000000,
+  "n_val": 3750000000,
+  "depth": 20,
+  "limit": 100000,
+  "finest": {
+   "leaves": 131072,
+   "l1": 0.003093670030803552,
+   "sum_abs": 405.4935182774832
+  },
+  "cells": 1048576,
+  "warned": false,
+  "mde": {
+   "leaves": 4,
+   "l1": 1.963382857139706e-05,
+   "sum_abs": 7.853531428558824e-05
+  },
+  "loocv": {
+   "leaves": 3,
+   "l1": 1.9633828571424816e-05,
+   "sum_abs": 6.087131428567094e-05
+  },
+  "profile": {
+   "finest: rp_histogram_stream over generated points": 315.66282004200184,
+   "validation: rp_cell + GROUP BY over generated points": 99.51312545799738,
+   "path: nodes of the finest tree (SQL)": 0.4760646659997292,
+   "path: merge ranks (Python heap)": 0.3942272080021212,
+   "path: node table to DuckDB": 0.03214033300173469,
+   "check: path state vs rp's tree at 2c": 0.5200130419980269,
+   "MDE: candidate leaves (SQL)": 0.11140916700242087,
+   "MDE: atoms (SQL)": 0.8298878729983699,
+   "MDE: validation cells to atoms (SQL)": 0.49995141699764645,
+   "MDE: Scheff\u00e9 integrals and deltas (numpy)": 0.2646141659861314,
+   "LOO-CV: rp_select": 0.253400708999834
+  },
+  "total": 419.067245708,
+  "threads": 18,
+  "machine": "Darwin arm64, 18 cores",
+  "peak_rss_gb": 4.7
+ }
+}
