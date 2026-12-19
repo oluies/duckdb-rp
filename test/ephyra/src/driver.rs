@@ -169,7 +169,14 @@ pub fn run(script: &str, nsections: usize) -> Out {
                 v["exception_type"].as_str().unwrap_or("").to_string(),
                 v["exception_message"].as_str().unwrap_or("").to_string(),
             ),
-            _ if line.starts_with("duckdb agent mode") || line.trim().is_empty() => continue,
+            // agent mode's banner, and its row estimates and progress before long queries: not errors
+            _ if line.starts_with("duckdb agent mode")
+                || line.starts_with("estimate: ")
+                || line.starts_with("progress: ")
+                || line.trim().is_empty() =>
+            {
+                continue
+            },
             _ => ("RAW".to_string(), line.to_string()),
         };
         if msg == "@@pre" {
