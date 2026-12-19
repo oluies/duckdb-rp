@@ -77,6 +77,21 @@ Over five seeds rp gives 38,289 to 38,328 and 15,307 to 15,335 leaves. The four 
 by the same factor. That keeps the size of the finest tree (628,034 leaves against their 623,746 for the 2D
 mixture) but not the accuracy of each leaf, so their MDE choices and L1 errors are not comparable with rp's.
 
+Two of the examples also ran at full size (`make examples_fullsize`, about 21 minutes): uniform-mde at 10⁸
+points and Uniform10D-1TB at 8.75·10⁹ training and 3.75·10⁹ validation points, the size of the original 1 TB
+run. The points are generated in SQL and streamed into `rp_histogram_stream`, so none is stored.
+
+| | SparkDensityTree-examples | rp |
+|---|---|---|
+| uniform-mde, 10⁸ points, d = 1: MDE | 6 leaves | 2 leaves |
+| uniform-mde, 10⁸ points, d = 10, 100, 1000: MDE | 1 leaf | 16 leaves (L1 2·10⁻⁴) |
+| Uniform10D-1TB: finest histogram | 131,072 leaves | 131,072 leaves |
+| Uniform10D-1TB: MDE | 1 to 10 leaves in the last step | 4 leaves (L1 2·10⁻⁵) |
+
+Uniform10D-1TB uses depth 20 instead of 60. Their finest tree has depth 17, so any depth from 17 on gives the
+same tree, and depth 60 would make rp keep about 10¹⁰ cells. The notebook explains this and the other
+choices.
+
 ## Performance
 
 `make examples` at 10⁷ training points, on a Mac with 18 cores and 48 GB (DuckDB's default 18 threads):
@@ -97,19 +112,35 @@ has a depth-D cell of its own, and the number of distinct cells is what decides 
 ([benchmark/README.md](benchmark/README.md)). The MDE is the notebook's own SQL and Python. The total also
 covers generating the data, LOO-CV and the L1 errors; the notebook prints the time of every stage.
 
-Profiling these runs found two costs in rp itself, fixed in
-[#21](https://github.com/oluies/duckdb-rp/pull/21). At 10⁷ depth-D cells:
+The full-size runs, on the same machine:
+
+| run | points (training + validation) | finest histogram | total | peak memory |
+|---|---|---|---|---|
+| uniform-mde, d = 1 | 10⁸ + 2·10⁷ | 19 s | 2.4 min | 24 GB |
+| uniform-mde, d = 10 | 10⁸ + 2·10⁷ | 17 s | 2.2 min | 23 GB |
+| uniform-mde, d = 100 | 10⁸ + 2·10⁷ | 42 s | 2.6 min | 24 GB |
+| uniform-mde, d = 1000 | 10⁸ + 2·10⁷ | 277 s | 6.8 min | 31 GB |
+| Uniform10D-1TB | 8.75·10⁹ + 3.75·10⁹ | 316 s | 7.0 min | 4.7 GB |
+
+The uniform-mde runs keep 10⁸ cells at depth 54, one per point, which is where their memory goes. Uniform10D-1TB
+keeps 2²⁰ cells and streams 1.25·10¹⁰ points through them at about 3·10⁷ points per second.
+
+Profiling the `make examples` runs found two costs in rp itself, fixed in
+[#21](https://github.com/oluies/duckdb-rp/pull/21) and [#22](https://github.com/oluies/duckdb-rp/pull/22). At
+10⁷ depth-D cells:
 
 | | before | after |
 |---|---|---|
-| `rp_density`, 2·10⁵ points | 10.3 s | 1.7 s |
+| `rp_density`, 2·10⁵ points | 10.3 s | 0.94 s |
 | `rp_from_blob` | 0.84 s | 0.31 s |
 | `rp_to_blob` | 0.99 s | 0.35 s |
 
-`rp_density` checks at the start of each 2048-row chunk that the histogram is still the one it read, comparing
-every cell, and that check made several DuckDB C API calls per cell; it now makes one set per list. The blob
-reader checked the bounds once per byte and now does so once per field. With these fixes, and two of the
-notebook's checks moved into SQL, `make examples` went from 8 minutes to 3.5.
+`rp_density` checks at the start of each 2048-row chunk that the histogram is still the one it read. The check
+compared every cell, with several DuckDB C API calls per cell. #21 makes those calls once per list, and #22
+compares and reads only the header, root box and leaves, since the density never uses the cells. Of the
+remaining 0.94 s, 0.86 s is DuckDB moving the histogram STRUCT. The blob reader checked the bounds once per byte
+and now does so once per field. With these fixes, and two of the notebook's checks moved into SQL, `make
+examples` went from 8 minutes to 3.5.
 
 ## Building and testing
 

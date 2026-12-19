@@ -50,6 +50,7 @@ help:
 	@echo "make notebook         - the marimo notebook against this build, exported to build/notebook/index.html"
 	@echo "make compare_reference - against the SparksInTheDark reference (sbt, Spark, Java 17; manual)"
 	@echo "make examples         - the SparkDensityTree-examples notebooks on rp, to build/examples/index.html (manual)"
+	@echo "make examples_fullsize - uniform-mde (1e8) and Uniform10D-1TB (8.75e9 + 3.75e9) at full size, ~21 min (manual)"
 	@echo "make social_preview   - .github/social-preview.png, the repository's preview image, from a real histogram"
 
 # rp_histogram, rp_select and rp_histogram_stream stop on con.interrupt() (Python via uv; CI).
@@ -84,6 +85,19 @@ EXAMPLES_HTML ?= build/examples/index.html
 .PHONY: examples
 examples: release
 	RP_EXTENSION=$(PROJ_DIR)$(EXTENSION_BINARY) uvx marimo@0.25.2 export html --sandbox notebooks/sparkdensitytree_examples.py -o $(EXAMPLES_HTML)
+
+# Two of the examples at full size: uniform-mde at 10^8 points and Uniform10D-1TB at 8.75e9 + 3.75e9, generated in
+# SQL and streamed into rp_histogram_stream. About 21 minutes on 18 threads, up to 31 GB of memory. The results go to
+# notebooks/data/sparkdensitytree-examples/fullsize_results.json, which the examples notebook shows.
+FULLSIZE := uv run --quiet --python 3.15 --with duckdb==2.0.1 --with numpy --with pyarrow python -I \
+	notebooks/sparkdensitytree_fullsize.py $(PROJ_DIR)$(EXTENSION_BINARY)
+.PHONY: examples_fullsize
+examples_fullsize: release
+	$(FULLSIZE) umde 1 1e8
+	$(FULLSIZE) umde 10 1e8
+	$(FULLSIZE) umde 100 1e8
+	$(FULLSIZE) umde 1000 1e8
+	$(FULLSIZE) u10tb 8.75e9 3.75e9 20
 
 # The repository's social preview image (1280 x 640) from a real histogram; upload it in the repository's
 # Settings > General > Social preview (GitHub has no API for it).

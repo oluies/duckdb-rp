@@ -849,6 +849,66 @@ def _(big, intro, mo, nmde, umde):
 
 
 @app.cell
+def _(mo):
+    mo.md(r"""
+    ## Full-size runs
+
+    Two of the examples also ran at their full size, with `notebooks/sparkdensitytree_fullsize.py`
+    (`make examples_fullsize`, about 21 minutes on 18 threads). They take too long for `make examples`, so
+    this section shows their recorded results, read from
+    `notebooks/data/sparkdensitytree-examples/fullsize_results.json`.
+
+    The points are generated in SQL and stream into `rp_histogram_stream` without being stored. Each
+    coordinate is the hash of one integer, $\text{seed} \cdot 2^{48} + i \cdot 2^{10} + j$, so every pass
+    (training, validation) sees the same points. DuckDB's three-argument `hash(i, j, seed)` was tried first
+    and rejected: it combines its arguments so weakly that point $i$ of the training and of the validation
+    set correlate at 0.59, and the MDE then favours fine histograms. The single-integer hash gives
+    correlations below $2 \cdot 10^{-4}$, and a chi-square test of the marginals passes.
+
+    **uniform-mde** at $10^8$ points uses the notebook's settings: the root box $[0,1]^d$, depth 54 (a cell
+    volume of $1/n^2$), count limit 6500 and $2 \cdot 10^7$ test points. The runs for $d = 100$ and $1000$ are
+    identical. Coordinate $j$ of point $i$ is the same number in every run, and with depth 54 each of the
+    first 54 axes is split once, whatever $d$ is, so the two runs label every point alike. Below 34 leaves,
+    their MDE path also matches $d = 10$'s, since a tree of 34 leaves or fewer splits only the first 5 axes,
+    once each, in all three.
+
+    **Uniform10D-1TB** uses all $8.75 \cdot 10^9$ training and $3.75 \cdot 10^9$ validation points, with
+    count limit $10^5$. Two settings differ from the notebook. The depth is 20, not 60: their finest tree
+    has depth 17 ($2^{17}$ cells of $66{,}757 \pm 258$ points, below the limit), so any depth from 17 on gives
+    the same tree, and depth 60 would make rp keep about $10^{10}$ cells. The root box is $[0,1]^{10}$, not the
+    hull of the data, which at this $n$ differs from it by about $10^{-10}$ per side.
+
+    The notebooks' error for uniform-mde is $\sum_{\text{leaves}} |\hat f - 1|$, not weighted by volume;
+    it is printed next to the L1 error.
+    """)
+    return
+
+
+@app.cell
+def _(json, mo):
+    _res = json.load(open(mo.notebook_dir() / "data" / "sparkdensitytree-examples" / "fullsize_results.json"))
+    _theirs = {
+        "uniform-mde d=1 n=1e+08": ("", "6 leaves, error 0.00128"),
+        "uniform-mde d=10 n=1e+08": ("", "1 leaf, error 0"),
+        "uniform-mde d=100 n=1e+08": ("", "1 leaf, error 0"),
+        "uniform-mde d=1000 n=1e+08": ("", "1 leaf, error 0"),
+        "Uniform10D-1TB": ("131,072", "1 .. 10 leaves (last step), L1 3.5e-9"),
+    }
+    _rows = []
+    for _name, _r in _res.items():
+        _rows.append(
+            f"| {_name} | {_r['n_train']:.3g} + {_r['n_val']:.3g} | {_r['depth']} | {_theirs[_name][0]} | {_r['finest']['leaves']:,} | "
+            f"{_theirs[_name][1]} | {n_leaves(_r['mde']['leaves'])}, L1 {_r['mde']['l1']:.2g}, error {_r['mde']['sum_abs']:.2g} | "
+            f"{n_leaves(_r['loocv']['leaves'])}, L1 {_r['loocv']['l1']:.2g} | {_r['total'] / 60:.1f} min | {_r.get('peak_rss_gb', '')} GB |")
+    mo.md("| run | points (training + validation) | depth | finest, theirs | finest, rp | MDE, theirs | MDE, rp | LOO-CV, rp | time | peak memory |\n"
+          "|---|---|---|---|---|---|---|---|---|---|\n" + "\n".join(_rows) +
+          f"\n\nrp's times on one machine ({next(iter(_res.values()))['machine']}, "
+          f"{next(iter(_res.values()))['threads']} threads). For comparison, Uniform10D-1TB's `getMDE` alone took "
+          "161 s on the notebook's Databricks cluster, after the data had been labelled.")
+    return
+
+
+@app.cell
 def _(big, intro, mo, nmde, np, plt, threads, umde):
     _runs = {"intro 5D": intro, "normal-mde 1D": nmde, **{f"uniform-mde {d}D": r for d, r in umde.items()},
              "1 TB uniform 2D": big["Uniform2D-1TB"], "1 TB uniform 10D": big["Uniform10D-1TB"],
