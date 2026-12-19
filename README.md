@@ -47,7 +47,8 @@ A locally built extension is unsigned: start DuckDB with `-unsigned` (the CLI) o
   log-likelihood and LOO-CV agree exactly.
 
 The formulas, their sources, and where the paper and the reference disagree are in [NOTES.md](NOTES.md); the
-binary format is in [FORMAT.md](FORMAT.md); benchmarks in [benchmark/README.md](benchmark/README.md).
+binary format is in [FORMAT.md](FORMAT.md); benchmarks in [benchmark/README.md](benchmark/README.md), and the
+changes that moved performance, with their numbers, in [benchmark/HISTORY.md](benchmark/HISTORY.md).
 
 ## Notebooks
 
