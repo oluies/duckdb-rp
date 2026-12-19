@@ -155,6 +155,46 @@ remaining 0.94 s, 0.86 s is DuckDB moving the histogram STRUCT. The blob reader 
 and now does so once per field. With these fixes, and two of the notebook's checks moved into SQL, `make
 examples` went from 8 minutes to 3.5.
 
+## DuckDB settings
+
+rp changes none of DuckDB's settings. These are the defaults on the Mac the numbers above come from (48 GB, 18
+cores), read with `SELECT name, value FROM duckdb_settings()`:
+
+| setting | default | what it means for rp |
+|---|---|---|
+| `memory_limit` | 80% of RAM (38.3 GiB) | DuckDB's buffers: hash tables, sorts, tables in memory. Not the `rp_histogram` state (see below). |
+| `threads` | one per core (18) | `rp_histogram`, `rp_histogram_stream` and `rp_cell` all run on every thread. |
+| `temp_directory` | `.tmp`, or `<database>.tmp` | Where DuckDB spills past `memory_limit`, including `rp_histogram_stream`'s GROUP BY and sort. |
+| `max_temp_directory_size` | 90% of the free disk | The cap on that spill. |
+| `preserve_insertion_order` | `true` | Keeps row order in results without `ORDER BY`. rp's functions do not depend on it. |
+| `rp_max_cells` | 0 (no cap) | rp's own setting: the most distinct depth-D cells one `rp_histogram` state may hold. |
+
+`rp_histogram` keeps its counts on the C++ heap, outside DuckDB's buffer manager, so `memory_limit` neither
+counts nor spills them. A state is a hash map of about 50 to 60 bytes per distinct cell; for D <= 26 it becomes
+an array of 2^D 8-byte counters once that is no larger ([#26](https://github.com/oluies/duckdb-rp/pull/26)), so
+at D = 24 a state never exceeds 128 MiB. Above that, `SET rp_max_cells = N` makes a state that grows past N cells
+fail cleanly. `rp_histogram_stream` stays within `memory_limit` and spills to `temp_directory`. Its spill can be
+large: its GROUP BY pre-aggregates per thread in small tables, and with millions of evenly spread cells and
+billions of rows these barely reduce, so the spill grows with the rows. 16.8 million cells from 8.75·10⁹ rows
+filled the 75 GB cap. Choose `rp_histogram` with D <= 26 for such data, or point `temp_directory` at a disk with
+room and raise `max_temp_directory_size`.
+
+`SET preserve_insertion_order = false` made little difference here. Each figure is one run on the machine above,
+so a few percent is noise:
+
+| workload | `true` | `false` |
+|---|---|---|
+| `CREATE TABLE AS` 10⁸ generated 10D points | 6.1 s | 5.2 s |
+| `rp_histogram_stream`, 10⁸ 10D points, D = 24 | 6.0 s | 5.1 s |
+| `rp_histogram`, 10⁹ 2D points, D = 20 | 21.0 s | 21.5 s |
+| `rp_cell` and GROUP BY, 10⁹ 2D points, D = 20 | 26.5 s | 26.6 s |
+| loading 10⁷ 10D points from Arrow | 0.33 s | 0.31 s |
+
+Turning it off saves about 15% where DuckDB writes rows (`CREATE TABLE AS`) or sorts them for
+`rp_histogram_stream`, and nothing in the aggregate. Peak memory was the same within 0.1 GB, except the Arrow load
+(1.8 GB with the default, 2.4 GB without). It is safe to turn off for rp's queries, which do not depend on row
+order.
+
 ## Building and testing
 
 DuckDB and extension-ci-tools are git submodules (DuckDB pinned at v2.0.1).
