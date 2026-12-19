@@ -49,6 +49,68 @@ A locally built extension is unsigned: start DuckDB with `-unsigned` (the CLI) o
 The formulas, their sources, and where the paper and the reference disagree are in [NOTES.md](NOTES.md); the
 binary format is in [FORMAT.md](FORMAT.md); benchmarks in [benchmark/README.md](benchmark/README.md).
 
+## Notebooks
+
+Two [marimo](https://marimo.io) notebooks in `notebooks/` run against the build.
+
+`rp_explained.py` recomputes every formula in Python and asserts it against the extension. CI runs it
+(`make notebook`), and the docs site publishes it.
+
+`sparkdensitytree_examples.py` runs the [SparkDensityTree-examples](https://github.com/lamastex/SparkDensityTree-examples/tree/main/notebooks)
+notebooks on rp with their settings and puts the results they printed next to rp's (`make examples`, about 3.5
+minutes at 10⁷ points per example; `RP_EXAMPLES_N=1000000` runs a smaller version). Those notebooks choose the
+final histogram by minimum distance estimate (MDE, the reference's `getMDE`), which rp does not have, so the
+notebook implements it in SQL and Python over the coarsening path of rp's finest histogram. rp's LOO-CV
+`rp_select` runs next to it. Their pictures, a 1D histogram and four slices of a 10D estimate, are shown beside
+the same pictures of rp's estimates.
+
+Where the runs have the same size, 10⁷ points, the results agree:
+
+| | SparkDensityTree-examples | rp |
+|---|---|---|
+| Introduction, 5D normal: depth, finest leaves at count limit 400 | 55, 38,229 | 55, 38,287 |
+| Introduction: MDE | the finest histogram, with a warning | the same |
+| normal-mde, 1D normal: depth, finest leaves at count limit 1000 | 21, 15,318 | 21, 15,320 |
+
+Over five seeds rp gives 38,289 to 38,328 and 15,307 to 15,335 leaves. The four "1TB" notebooks use 8.75·10⁹ to
+4.375·10¹⁰ points on a Databricks cluster. The notebook runs them at 10⁷ points with the count limit scaled down
+by the same factor. That keeps the size of the finest tree (628,034 leaves against their 623,746 for the 2D
+mixture) but not the accuracy of each leaf, so their MDE choices and L1 errors are not comparable with rp's.
+
+## Performance
+
+`make examples` at 10⁷ training points, on a Mac with 18 cores and 48 GB (DuckDB's default 18 threads):
+
+| example | d | finest leaves | `rp_histogram` | MDE | total |
+|---|---|---|---|---|---|
+| Introduction (normal) | 5 | 38,287 | 6.7 s | 2.0 s | 18 s |
+| normal-mde | 1 | 15,320 | 0.7 s | 0.6 s | 2 s |
+| uniform-mde | 1 | 2,048 | 6.3 s | 1.1 s | 12 s |
+| uniform-mde | 10 | 2,048 | 6.4 s | 1.0 s | 13 s |
+| Uniform2D-1TB, scaled | 2 | 604,424 | 6.8 s | 12.1 s | 26 s |
+| Uniform10D-1TB, scaled | 10 | 131,027 | 6.4 s | 3.8 s | 16 s |
+| 2D-LineMixtures-1TB, scaled | 2 | 628,034 | 6.5 s | 14.9 s | 33 s |
+| 10D-LineMixtures-1TB, scaled | 10 | 732,878 | 6.5 s | 57.5 s | 77 s |
+
+`rp_histogram` builds the finest histogram from the 10⁷ points. At these depths (21 to 60) nearly every point
+has a depth-D cell of its own, and the number of distinct cells is what decides the cost
+([benchmark/README.md](benchmark/README.md)). The MDE is the notebook's own SQL and Python. The total also
+covers generating the data, LOO-CV and the L1 errors; the notebook prints the time of every stage.
+
+Profiling these runs found two costs in rp itself, fixed in
+[#21](https://github.com/oluies/duckdb-rp/pull/21). At 10⁷ depth-D cells:
+
+| | before | after |
+|---|---|---|
+| `rp_density`, 2·10⁵ points | 10.3 s | 1.7 s |
+| `rp_from_blob` | 0.84 s | 0.31 s |
+| `rp_to_blob` | 0.99 s | 0.35 s |
+
+`rp_density` checks at the start of each 2048-row chunk that the histogram is still the one it read, comparing
+every cell, and that check made several DuckDB C API calls per cell; it now makes one set per list. The blob
+reader checked the bounds once per byte and now does so once per field. With these fixes, and two of the
+notebook's checks moved into SQL, `make examples` went from 8 minutes to 3.5.
+
 ## Building and testing
 
 DuckDB and extension-ci-tools are git submodules (DuckDB pinned at v2.0.1).
@@ -63,6 +125,7 @@ make test_interrupt         # long functions stop on con.interrupt() (uv, Python
 make test_leaks             # no memory leaks (LeakSanitizer on Linux, leaks on macOS)
 make crap                   # CRAP < 10 per C++ function: lizard complexity x clang coverage of all tests
 make notebook               # the marimo notebook, asserting every formula against the build
+make examples               # the SparkDensityTree-examples notebooks on rp, next to their results (manual)
 make compare_reference      # against the SparksInTheDark reference (sbt, Spark, Java 17; manual)
 benchmark/run.sh            # 1e6..1e8 points, d = 2 and 10: wall time and peak memory
 ```
