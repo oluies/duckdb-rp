@@ -276,19 +276,20 @@ bool CellCounts::CanKeepParts(const CellCounts &other) const {
 }
 
 void CellCounts::Absorb(CellCounts &&other) {
-	if (!CanKeepParts(other)) {
-		Merge(other);
+	CellCounts taken = std::move(other); // the caller's state is ours now; `other` is left empty
+	other = CellCounts();
+	if (!CanKeepParts(taken)) {
+		Merge(taken);
 		return;
 	}
-	if (other.flat_.size()) {
-		parts_.push_back(std::move(other.flat_));
+	if (taken.flat_.size()) {
+		parts_.push_back(std::move(taken.flat_));
 	}
-	for (auto &p : other.parts_) {
+	for (auto &p : taken.parts_) {
 		parts_.push_back(std::move(p));
 	}
-	distinct_ = AddCounts(distinct_, other.distinct_);
-	skipped = AddCounts(skipped, other.skipped);
-	other = CellCounts();
+	distinct_ = AddCounts(distinct_, taken.distinct_);
+	skipped = AddCounts(skipped, taken.skipped);
 }
 
 std::vector<Cell> CellCounts::MergeParts(unsigned threads) const {
@@ -299,7 +300,7 @@ std::vector<Cell> CellCounts::MergeParts(unsigned threads) const {
 		entries += p.size();
 	}
 	// threads cost more than they save on small merges (many GROUP BY states of a few thousand cells)
-	const unsigned use = entries < (size_t(1) << 20) ? 1u : std::max(1u, threads);
+	const unsigned use = entries < (size_t(1) << 20u) ? 1u : std::max(1u, threads);
 	return PartsMerge(std::move(tables), use).Run();
 }
 
