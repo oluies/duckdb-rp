@@ -14,7 +14,7 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
-## 2026-12-19: a flat hash table and a radix sort in `rp_histogram`
+## 2026-12-19: a flat hash table and a radix sort in `rp_histogram` ([#29](https://github.com/oluies/duckdb-rp/pull/29))
 
 For labels of depth 63 or less, a state keeps its counts in an open-addressing table keyed on the 64-bit label,
 not a `std::unordered_map`, which allocated and later freed a node for every cell. Each table hashes with its own
