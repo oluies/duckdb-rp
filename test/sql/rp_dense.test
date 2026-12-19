@@ -1,7 +1,9 @@
 # name: test/sql/rp_dense.test
-# description: dense counting (a state of more than 2^D / 8 cells, D <= 26, becomes an array of 2^D counters)
-# gives the same histogram as rp_histogram_stream, whose counts come from DuckDB's GROUP BY, on any thread count
+# description: dense counting gives the same histogram as rp_histogram_stream, on any thread count
 # group: [sql]
+
+# A state of more than 2^D / 8 cells (D <= 26) becomes an array of 2^D counters. rp_histogram_stream's counts come
+# from DuckDB's GROUP BY and never use that code, so it is an independent reference.
 
 require rp
 
