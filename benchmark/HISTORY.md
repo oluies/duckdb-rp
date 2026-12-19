@@ -14,7 +14,7 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
-## 2026-12-19: the thread states of `rp_histogram` merge in parallel
+## 2026-12-19: the thread states of `rp_histogram` merge in parallel ([#30](https://github.com/oluies/duckdb-rp/pull/30))
 
 At depths 27 to 63, combining two thread states no longer inserts one's cells into the other's table: the target
 keeps the source's table, in O(1). At finalize, all the tables' entries are partitioned by the high bits of the
