@@ -17,10 +17,14 @@ CXX ?= c++
 CORE_SOURCES := $(wildcard src/core/*.cpp)
 CORE_CXXFLAGS := -std=c++17 -g -O1 -fno-omit-frame-pointer -Wall -Wextra -Werror -Isrc/include
 
-# Standalone tests of src/core under AddressSanitizer + UndefinedBehaviorSanitizer (no DuckDB needed).
+# Standalone tests of src/core under AddressSanitizer + UndefinedBehaviorSanitizer (no DuckDB needed). With clang,
+# also unsigned-integer-overflow: unsigned wraps are not undefined behaviour, so UBSan alone would not flag a count
+# that wraps. Code that wraps on purpose (hashing) says so with RP_WRAPS_ON_PURPOSE.
+WRAP_SANITIZER := $(if $(findstring clang,$(shell $(CXX) --version 2>/dev/null)),\
+	-fsanitize=unsigned-integer-overflow -fno-sanitize-recover=unsigned-integer-overflow)
 test_core:
 	@mkdir -p build
-	$(CXX) $(CORE_CXXFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+	$(CXX) $(CORE_CXXFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=undefined $(WRAP_SANITIZER) \
 		test/core/test_core.cpp test/core/test_hist.cpp $(CORE_SOURCES) -o build/test_core
 	build/test_core
 

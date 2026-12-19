@@ -48,20 +48,61 @@ bool ShouldSplit(const Params &params, uint64_t count, uint64_t n, int depth) {
 	return (1.0 - double(count) / double(n)) * std::ldexp(1.0, -depth) > params.threshold;
 }
 
-void CellCounts::Merge(const CellCounts &other) {
-	for (const auto &kv : other.counts) {
-		counts[kv.first] += kv.second;
+CellCounts::CellCounts(int depth, uint64_t dense_from) : depth_(depth) {
+	if (depth < 0 || depth > kDenseMaxDepth) {
+		dense_from_ = UINT64_MAX;
+	} else {
+		dense_from_ = dense_from ? dense_from : std::max<uint64_t>(1, (uint64_t(1) << unsigned(depth)) / 8);
 	}
-	skipped += other.skipped;
+}
+
+size_t CellCounts::Index(const Label &l) const {
+	// a depth-D label (D <= 26) is 2^D + index, index < 2^D
+	const uint64_t base = uint64_t(1) << unsigned(depth_);
+	if (l.hi != 0 || l.lo < base || l.lo - base >= dense_.size()) {
+		throw Error("rp: cell label not at the histogram's depth");
+	}
+	return size_t(l.lo - base);
+}
+
+void CellCounts::AddCount(const Label &l, uint64_t c) {
+	uint64_t &slot = dense_.empty() ? map_[l] : dense_[Index(l)];
+	distinct_ += slot == 0 && c != 0;
+	slot = AddCounts(slot, c);
+}
+
+void CellCounts::ToDense() {
+	dense_from_ = UINT64_MAX;
+	try {
+		dense_.assign(size_t(1) << unsigned(depth_), 0);
+	} catch (const std::bad_alloc &) {
+		dense_.clear(); // stay a map
+		return;
+	}
+	for (const auto &kv : map_) {
+		dense_[Index(kv.first)] = kv.second;
+	}
+	std::unordered_map<Label, uint64_t, LabelHash>().swap(map_);
+}
+
+void CellCounts::Merge(const CellCounts &other) {
+	if (other.IsDense() && !IsDense() && depth_ == other.depth_) {
+		ToDense(); // the other side is an array already: add into one
+	}
+	other.ForEach([this](const Label &l, uint64_t c) { AddCount(l, c); });
+	if (!IsDense() && distinct_ >= dense_from_) {
+		ToDense();
+	}
+	skipped = AddCounts(skipped, other.skipped);
 }
 
 std::vector<Cell> CellCounts::Sorted() const {
 	std::vector<Cell> cells;
-	cells.reserve(counts.size());
-	for (const auto &kv : counts) {
-		cells.push_back(Cell {kv.first, kv.second});
+	cells.reserve(size_t(distinct_));
+	ForEach([&cells](const Label &l, uint64_t c) { cells.push_back(Cell {l, c}); });
+	if (!IsDense()) { // an array is in label order already
+		std::sort(cells.begin(), cells.end(), [](const Cell &a, const Cell &b) { return a.label < b.label; });
 	}
-	std::sort(cells.begin(), cells.end(), [](const Cell &a, const Cell &b) { return a.label < b.label; });
 	return cells;
 }
 

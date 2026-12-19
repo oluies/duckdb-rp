@@ -44,17 +44,76 @@ struct Leaf {
 bool ShouldSplit(const Params &params, uint64_t count, uint64_t n, int depth);
 
 //! The aggregate's state: depth-D label -> count, and the rows that got no cell.
-struct CellCounts {
-	std::unordered_map<Label, uint64_t, LabelHash> counts;
-	uint64_t skipped = 0;
+//! Depth-D label -> count. A hash map at first; for depth <= kDenseMaxDepth it switches to a dense array of 2^D
+//! counters, indexed by label - 2^D, once it holds dense_from distinct cells (by default 2^D / 8, where the array
+//! is no larger than the map: 8 bytes a counter against 50-60 bytes a map entry). The array needs no hashing,
+//! its order is label order, and its size is fixed whatever n is. Many small states (GROUP BY) stay maps.
+//! Counters are 64-bit; merging uses checked additions, so a wrap throws instead of passing silently.
+class CellCounts {
+public:
+	static constexpr int kDenseMaxDepth = 26; //!< 2^26 counters = 512 MiB
 
-	void Add(const Label &l, uint64_t c = 1) {
-		counts[l] += c;
+	//! depth < 0 (the default): never dense. dense_from = 0: the default threshold, 2^depth / 8.
+	explicit CellCounts(int depth = -1, uint64_t dense_from = 0);
+
+	void Add(const Label &l) {
+		if (!dense_.empty()) {
+			AddDense(l);
+			return;
+		}
+		uint64_t &c = map_[l];
+		distinct_ += c == 0;
+		c++;
+		if (distinct_ >= dense_from_) {
+			ToDense();
+		}
 	}
 	//! Adds every count of `other` (order-independent: the result never depends on thread count).
 	void Merge(const CellCounts &other);
 	//! The cells sorted by label (= left-to-right order, all labels at one depth).
 	std::vector<Cell> Sorted() const;
+	//! Distinct cells counted so far.
+	uint64_t Distinct() const {
+		return distinct_;
+	}
+	bool IsDense() const {
+		return !dense_.empty();
+	}
+
+	uint64_t skipped = 0;
+
+private:
+	void AddDense(const Label &l) {
+		uint64_t &c = dense_[Index(l)];
+		distinct_ += c == 0;
+		c++; // 64 bits: a wrap needs 2^64 points in one cell
+	}
+	size_t Index(const Label &l) const;
+	//! Calls f(label, count) for every counted cell: in label order when dense, in map order otherwise.
+	template <class F>
+	void ForEach(F f) const {
+		if (dense_.empty()) {
+			for (const auto &kv : map_) {
+				f(kv.first, kv.second);
+			}
+			return;
+		}
+		const uint64_t base = uint64_t(1) << unsigned(depth_);
+		for (size_t i = 0; i < dense_.size(); i++) {
+			if (dense_[i]) {
+				f(Label {0, base + i}, dense_[i]);
+			}
+		}
+	}
+	//! Adds c to the count of l (checked).
+	void AddCount(const Label &l, uint64_t c);
+	void ToDense();
+
+	int depth_;
+	uint64_t dense_from_; //!< distinct cells at which the map becomes an array (UINT64_MAX: never)
+	uint64_t distinct_ = 0;
+	std::unordered_map<Label, uint64_t, LabelHash> map_;
+	std::vector<uint64_t> dense_;
 };
 
 //! Called now and then during long loops; returns true to stop (the query was interrupted).
