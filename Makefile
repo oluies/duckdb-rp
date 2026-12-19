@@ -24,7 +24,7 @@ WRAP_SANITIZER := $(if $(findstring clang,$(shell $(CXX) --version 2>/dev/null))
 	-fsanitize=unsigned-integer-overflow -fno-sanitize-recover=unsigned-integer-overflow)
 test_core:
 	@mkdir -p build
-	$(CXX) $(CORE_CXXFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=undefined $(WRAP_SANITIZER) \
+	$(CXX) $(CORE_CXXFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=undefined $(WRAP_SANITIZER) -pthread \
 		test/core/test_core.cpp test/core/test_hist.cpp $(CORE_SOURCES) -o build/test_core
 	build/test_core
 

@@ -1,6 +1,8 @@
 // Concurrency test of src/core under ThreadSanitizer (`make test_threads`): 8 threads label points against one
-// shared Paving and must agree with a single-threaded pass. No DuckDB needed.
+// shared Paving and must agree with a single-threaded pass; then per-thread counts at depth 50, kept by
+// CellCounts::Absorb, are merged on 8 threads and must equal one state's counts. No DuckDB needed.
 #include "rp_core.hpp"
+#include "rp_hist.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -44,5 +46,27 @@ int main() {
 	}
 	const bool ok = got == expected;
 	std::printf("test_threads: %zu points on %d threads: %s\n", n, threads, ok ? "identical" : "MISMATCH");
-	return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+
+	// the parallel merge of per-thread counts (depth 50: flat tables, merged by Sorted on 8 threads)
+	const rp::Paving p50 = rp::Paving::Make(lo, hi, d, 50);
+	const auto labels = LabelRange(p50, pts, 0, n);
+	rp::CellCounts one(50);
+	std::vector<rp::CellCounts> per(threads, rp::CellCounts(50));
+	for (size_t i = 0; i < n; i++) {
+		if (!labels[i].IsZero()) {
+			one.Add(labels[i]);
+			per[i % threads].Add(labels[i]);
+		}
+	}
+	for (int t = 1; t < threads; t++) {
+		per[0].Absorb(std::move(per[t]));
+	}
+	const auto want = one.Sorted(), merged = per[0].Sorted(unsigned(threads));
+	bool same = want.size() == merged.size();
+	for (size_t i = 0; same && i < want.size(); i++) {
+		same = want[i].label == merged[i].label && want[i].count == merged[i].count;
+	}
+	std::printf("test_threads: %zu cells merged on %d threads: %s\n", want.size(), threads,
+	            same ? "identical" : "MISMATCH");
+	return ok && same ? EXIT_SUCCESS : EXIT_FAILURE;
 }

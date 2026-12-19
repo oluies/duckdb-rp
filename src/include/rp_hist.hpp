@@ -129,11 +129,20 @@ public:
 	}
 	//! Adds every count of `other` (order-independent: the result never depends on thread count).
 	void Merge(const CellCounts &other);
-	//! The cells sorted by label (= left-to-right order, all labels at one depth).
-	std::vector<Cell> Sorted() const;
-	//! Distinct cells counted so far.
+	//! Takes over `other`'s counts. For flat tables of a depth that is never dense (27..63) it only keeps
+	//! `other`'s tables, in O(1), for Sorted to merge in parallel; otherwise it is Merge. `other` is left empty.
+	void Absorb(CellCounts &&other);
+	//! The cells sorted by label (= left-to-right order, all labels at one depth). With tables kept by Absorb,
+	//! merges them on up to `threads` threads: partitions by the high bits of the label, then sorts and sums each
+	//! partition (checked additions; a wrap throws).
+	std::vector<Cell> Sorted(unsigned threads = 1) const;
+	//! Distinct cells counted so far; with tables kept by Absorb an upper bound (cells in two tables count twice).
 	uint64_t Distinct() const {
 		return distinct_;
+	}
+	//! Whether Absorb kept tables to merge (Distinct() is then an upper bound).
+	bool HasParts() const {
+		return !parts_.empty();
 	}
 	bool IsDense() const {
 		return !dense_.empty();
@@ -153,6 +162,9 @@ private:
 	void ForEach(F f) const {
 		if (dense_.empty()) {
 			flat_.ForEach([&f](uint64_t key, uint64_t c) { f(Label {0, key}, c); });
+			for (const auto &part : parts_) {
+				part.ForEach([&f](uint64_t key, uint64_t c) { f(Label {0, key}, c); });
+			}
 			for (const auto &kv : map_) {
 				f(kv.first, kv.second);
 			}
@@ -167,12 +179,15 @@ private:
 	}
 	//! Adds c to the count of l (checked).
 	void AddCount(const Label &l, uint64_t c);
+	bool CanKeepParts(const CellCounts &other) const;
+	std::vector<Cell> MergeParts(unsigned threads) const;
 	void ToDense();
 
 	int depth_;
 	uint64_t dense_from_; //!< distinct cells at which the map becomes an array (UINT64_MAX: never)
 	uint64_t distinct_ = 0;
 	FlatMap64 flat_;                                     //!< labels of depth <= 63 (hi == 0)
+	std::vector<FlatMap64> parts_;                       //!< other states' tables, kept by Absorb
 	std::unordered_map<Label, uint64_t, LabelHash> map_; //!< deeper labels
 	std::vector<uint64_t> dense_;
 };
