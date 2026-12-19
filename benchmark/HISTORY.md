@@ -22,9 +22,9 @@ MDE and LOO-CV choices, L1 errors and MDE zoom traces.
 
 | run (`make examples_fullsize`) | points | before | after | peak memory |
 |---|---|---|---|---|
-| Uniform10D-1TB, D = 20 | 8.75·10⁹ + 3.75·10⁹ | 7.0 min | 5.5 min | 4.7 → 1.4 GB |
-| Uniform2D-1TB, D = 20 | 4.375·10¹⁰ + 1.875·10¹⁰ | 32 min | 23.5 min | 5.1 → 3.0 GB |
-| 2D-LineMixtures-1TB, D = 23 | 4.375·10¹⁰ + 1.875·10¹⁰ | 53 min | 42 min | 16.4 → 6.6 GB |
+| Uniform10D-1TB, D = 20 | 8.75·10⁹ + 3.75·10⁹ | 7.0 min | 5.5 min | 4.7 GB to 1.4 GB |
+| Uniform2D-1TB, D = 20 | 4.375·10¹⁰ + 1.875·10¹⁰ | 32 min | 23.5 min | 5.1 GB to 3.0 GB |
+| 2D-LineMixtures-1TB, D = 23 | 4.375·10¹⁰ + 1.875·10¹⁰ | 53 min | 42 min | 16.4 GB to 6.6 GB |
 
 ## 2026-12-19: dense counting in `rp_histogram` ([#26](https://github.com/oluies/duckdb-rp/pull/26))
 
@@ -33,11 +33,11 @@ Every case gave a byte-identical blob before and after.
 
 | aggregate `rp_histogram` | before | after | peak memory |
 |---|---|---|---|
-| uniform 10D, D = 24, 10⁸ points | 20.8 s | 5.6 s | 7.0 → 6.5 GB |
-| uniform 2D, D = 20, 10⁹ points | 42.3 s | 22.8 s | 1.5 → 0.5 GB |
-| 2D mixture, D = 23, 10⁹ points | 72.9 s | 40.6 s | 3.4 → 2.7 GB |
-| 1,000 GROUP BY states, D = 16, 10⁷ points | 3.2 s | 2.7 s | 2.0 → 2.5 GB |
-| uniform 2D, D = 60, 10⁷ points (beyond the array's depth) | 6.0 s | 6.1 s | 2.3 → 2.4 GB |
+| uniform 10D, D = 24, 10⁸ points | 20.8 s | 5.6 s | 7.0 GB to 6.5 GB |
+| uniform 2D, D = 20, 10⁹ points | 42.3 s | 22.8 s | 1.5 GB to 0.5 GB |
+| 2D mixture, D = 23, 10⁹ points | 72.9 s | 40.6 s | 3.4 GB to 2.7 GB |
+| 1,000 GROUP BY states, D = 16, 10⁷ points | 3.2 s | 2.7 s | 2.0 GB to 2.5 GB |
+| uniform 2D, D = 60, 10⁷ points (beyond the array's depth) | 6.0 s | 6.1 s | 2.3 GB to 2.4 GB |
 
 `rp_histogram_stream` on the same data took 5.5 s, 31 s and 45 s for the first three, with 3.4 to 9.2 GB.
 
