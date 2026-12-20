@@ -204,3 +204,147 @@ pub fn score(s: &Step, penalised: bool, tau: f64) -> Option<f64> {
         s.loocv.map(|j| -j)
     }
 }
+
+/// A compensated (Neumaier) running sum: the model's own rounding stays far below the tolerances.
+#[derive(Clone, Copy, Default, Debug)]
+struct Sum {
+    s: f64,
+    c: f64,
+}
+
+impl Sum {
+    fn add(&mut self, x: f64) {
+        let t = self.s + x;
+        self.c += if self.s.abs() >= x.abs() { (self.s - t) + x } else { (x - t) + self.s };
+        self.s = t;
+    }
+    fn get(&self) -> f64 {
+        self.s + self.c
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct FastStep {
+    pub n_leaves: usize,
+    pub loglik: f64,
+    pub loocv: Option<f64>,
+    pub ll_mag: f64,
+    pub loo_mag: f64,
+}
+
+/// The coarsening path of `path`, for large leaf sets: the same rules (the cherry of least priority merged first,
+/// ties by label; a node is a cherry when every leaf under it is one of its two children), with a heap of cherries,
+/// a count of leaves under each node, and running sums of the score terms. Returns the steps and, for each step
+/// after the first, the parent merged.
+pub fn fast_path(leaves: &[(u128, u64)], n: u64, root: f64, prio: Prio) -> (Vec<FastStep>, Vec<u128>) {
+    use std::cmp::Reverse;
+    use std::collections::{BinaryHeap, HashMap};
+    let nf = n as f64;
+    let ll_term = |c: u64, l: u128| {
+        let c = c as f64;
+        c * (c.ln() - nf.ln() - volume(root, l).ln())
+    };
+    let loo_term = |c: u64, l: u128| {
+        let (c, v) = (c as f64, volume(root, l));
+        let share = c / nf;
+        share * share / v - 2.0 * share * ((c - 1.0) / (nf - 1.0)) / v
+    };
+    let loo_mag_term = |c: u64, l: u128| {
+        let (c, v) = (c as f64, volume(root, l));
+        3.0 * (c / nf) * (c / nf) / v
+    };
+    let mut leaf: HashMap<u128, u64> = leaves.iter().cloned().collect();
+    let mut under: HashMap<u128, u64> = HashMap::new();
+    let (mut ll, mut loo, mut llm, mut loom) = (Sum::default(), Sum::default(), Sum::default(), Sum::default());
+    for &(l, c) in leaves {
+        let mut a = l;
+        loop {
+            *under.entry(a).or_insert(0) += 1;
+            if a <= 1 {
+                break;
+            }
+            a >>= 1;
+        }
+        ll.add(ll_term(c, l));
+        llm.add(ll_term(c, l).abs());
+        loo.add(loo_term(c, l));
+        loom.add(loo_mag_term(c, l));
+    }
+    let is_cherry = |p: u128, leaf: &HashMap<u128, u64>, under: &HashMap<u128, u64>| {
+        !leaf.contains_key(&p) && {
+            let kids = leaf.contains_key(&(2 * p)) as u64 + leaf.contains_key(&(2 * p + 1)) as u64;
+            kids >= 1 && under.get(&p).copied().unwrap_or(0) == kids
+        }
+    };
+    let prio_of = |p: u128, leaf: &HashMap<u128, u64>| {
+        let c = leaf.get(&(2 * p)).copied().unwrap_or(0) + leaf.get(&(2 * p + 1)).copied().unwrap_or(0);
+        let x = match prio {
+            Prio::Seb => c as f64,
+            Prio::Spc => (1.0 - c as f64 / nf) * 0.5f64.powi(depth_of(p) as i32),
+        };
+        x.to_bits() // priorities are finite and >= 0, so their bits order like the numbers
+    };
+    let mut heap: BinaryHeap<Reverse<(u64, u128)>> = BinaryHeap::new();
+    let mut pushed: std::collections::HashSet<u128> = std::collections::HashSet::new();
+    for &(l, _) in leaves {
+        let p = l >> 1;
+        if l > 1 && !pushed.contains(&p) && is_cherry(p, &leaf, &under) {
+            pushed.insert(p);
+            heap.push(Reverse((prio_of(p, &leaf), p)));
+        }
+    }
+    let snap = |count: usize, ll: &Sum, loo: &Sum, llm: &Sum, loom: &Sum| FastStep {
+        n_leaves: count,
+        loglik: ll.get(),
+        loocv: (n >= 2).then(|| loo.get()),
+        ll_mag: llm.get(),
+        loo_mag: loom.get(),
+    };
+    let mut steps = vec![snap(leaf.len(), &ll, &loo, &llm, &loom)];
+    let mut merges = Vec::new();
+    while let Some(Reverse((_, p))) = heap.pop() {
+        let mut c = 0u64;
+        let mut k = 0u64;
+        for ch in [2 * p, 2 * p + 1] {
+            if let Some(cc) = leaf.remove(&ch) {
+                ll.add(-ll_term(cc, ch));
+                llm.add(-ll_term(cc, ch).abs());
+                loo.add(-loo_term(cc, ch));
+                loom.add(-loo_mag_term(cc, ch));
+                c += cc;
+                k += 1;
+            }
+        }
+        leaf.insert(p, c);
+        ll.add(ll_term(c, p));
+        llm.add(ll_term(c, p).abs());
+        loo.add(loo_term(c, p));
+        loom.add(loo_mag_term(c, p));
+        let mut a = p;
+        loop {
+            *under.get_mut(&a).expect("an ancestor of a leaf") -= k - 1;
+            if a <= 1 {
+                break;
+            }
+            a >>= 1;
+        }
+        merges.push(p);
+        steps.push(snap(leaf.len(), &ll, &loo, &llm, &loom));
+        let pp = p >> 1;
+        if p > 1 && !pushed.contains(&pp) && is_cherry(pp, &leaf, &under) {
+            pushed.insert(pp);
+            heap.push(Reverse((prio_of(pp, &leaf), pp)));
+        }
+    }
+    (steps, merges)
+}
+
+/// The leaves after the first `k` merges of a path, sorted by label.
+pub fn state_at(leaves: &[(u128, u64)], merges: &[u128], k: usize) -> Vec<(u128, u64)> {
+    let mut cur: BTreeMap<u128, u64> = leaves.iter().cloned().collect();
+    for &p in &merges[..k] {
+        let c = cur.remove(&(2 * p)).unwrap_or(0) + cur.remove(&(2 * p + 1)).unwrap_or(0);
+        cur.insert(p, c);
+    }
+    cur.into_iter().collect()
+}
