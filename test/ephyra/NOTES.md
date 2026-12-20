@@ -138,3 +138,44 @@ aggregate, with `rp_histogram_stream`, with merged parts, with a lookup of `rp_d
 `rp_max_cells` rule, in 1,400 large cases. Not covered: `rp_histogram_stream` with spill (no case exceeded memory),
 merges whose counts wrap 64 bits (covered by the core tests only), and D in 27..63 with more than 2.5·10^6 rows.
 
+
+## Fourth round (2026-12-20): rp_coarsening_path and rp_select on large histograms
+
+Build tested: `main` at `478af55`, as in the third round. P1 compares the path with `model::path`, which recomputes
+every cherry's priority at every step and is quadratic: it stays below a few hundred leaves. P7 reaches histograms
+with up to 10^6 leaves through `model::fast_path`, a heap of cherries with running, compensated (Neumaier) sums of
+loglik and loocv. `tests/model_self.rs` checks `fast_path` against `model::path` on P1's cases, step by step,
+including the leaves of every state (`model::state_at`).
+
+| | Property | Oracle | Source of the expectation |
+|---|---|---|---|
+| P7 | `rp_coarsening_path(h, tau)` has one step per merge plus the histogram, with the model's n_leaves, loglik, penalty = n_leaves / tau and loocv at every step; `rp_select(h, method, tau)` returns the earliest best state of that path (least loocv, or greatest loglik - penalty) with the leaves of that state; `rp_select` of its own result returns the same blob | reference (`model::fast_path`) and metamorphic (idempotence) | docs functions: rp_coarsening_path "every state from the histogram (step 0) to the root. Each step merges the cherry of least priority. penalty = n_leaves / tau"; rp_select "the state on the path with the least loocv_score ('loocv'), or the greatest loglik - penalty ('penalised')"; NOTES.md Section 6 (ties: the earliest state) |
+
+The cases are P4's large cases with at most 3·10^5 rows and one group, plus a scenario (30 %) with 3·10^5 or
+1.1·10^6 uniform rows, depth 20 to 40 and SEB threshold 3, so that the tree splits into many leaves; tau is 0.25, 1,
+4 or 100. Values compare within 10^-9 relative, or 10^-12 of the largest magnitude on the path (the sums run over up
+to 10^6 terms in a different order). rp's chosen step is taken from rp's own path; the model's score at that step
+must equal the model's best within the same tolerance, so a near-tie decided differently by rounding is not a failure,
+but a choice of a worse state is.
+
+### Fourth round: results
+
+| Run | Cases | Result |
+|---|---|---|
+| `model_self` (fast_path = path), seeds 3, 4, 5 | 2,000 each | all passed |
+| P7, seeds 1, 2 (smoke) | 10, 30 | all passed |
+| P7, seeds 3, 4, 5 | 150 each | all passed |
+
+Reach over seeds 3 to 5: histograms with 1,000 leaves or more 48 to 59 %, with 10^5 leaves or more 29 to 37 %, SPC
+12 to 17 %; every case had a non-empty histogram.
+
+Oracle sanity: with the model's tie order reversed (the later cherry first), P7 failed on its first case
+(`p7:path_step`); the model was restored. During development `model_self` failed once on a depth-69 case with a
+tolerance scaled by the current step's magnitude (a 5·10^-12 difference); it now scales by the path's largest
+magnitude, as P1 does. This was a test bug.
+
+No real bug found: on histograms of up to 10^6 leaves, `rp_coarsening_path` merged the same cherries in the same
+order as the model, and `rp_select` chose the earliest best state of that path with the right leaves, for both
+methods and four values of tau. Not covered: histograms with more than about 10^6 leaves (the run time of the path
+and of the model), and paths where two cherries' priorities differ only in the last bits of a double, beyond what
+the tie order check reaches.

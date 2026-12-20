@@ -12,7 +12,8 @@
 //!     a NULL or NaN coordinate (an infinite one is outside the box); the same with the cells emptied. Docs functions: rp_density "is 0 in empty regions and
 //!     outside the box, and NULL for a NaN or NULL coordinate"; rp_density reads no cells (#22).
 use ephyra::prelude::*;
-use rp_ephyra::driver::{check_crash, fail, Out, Script};
+use rp_ephyra::driver::{check_crash, fail, Out, Script, Section};
+use rp_ephyra::{close, model};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Dist {
@@ -39,6 +40,7 @@ struct Large {
     spc: bool,
     threshold: Option<f64>,
     max_cells: bool,
+    tau: f64,
 }
 
 const BOXES: &[(f64, f64)] = &[(0.0, 1.0), (-1.0, 3.0), (-1e6, 0.0), (0.25, 3.25), (0.0, 1024.0), (-8.0, 8.0)];
@@ -85,6 +87,7 @@ fn large() -> impl Gen<Value = Large> {
                 spc: false,
                 threshold: Some(*g.pick(&[50.0, 1000.0])),
                 max_cells: g.bool_with(0.5),
+                tau: 1.0,
             };
         }
         Large {
@@ -100,6 +103,7 @@ fn large() -> impl Gen<Value = Large> {
             spc,
             threshold,
             max_cells: g.bool_with(0.4),
+            tau: 1.0,
         }
     })
     .with_shrink(|c: &Large, visit| {
@@ -302,4 +306,162 @@ fn check_max_cells(c: &Large, cells: u64) {
 #[ephyra::test(gen = large(), tests = 120)]
 fn p4_large(c: Large) {
     check(&c);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// P7 (NOTES.md, fourth round): rp_coarsening_path and rp_select on large histograms, against model::fast_path (the
+// path's rules, checked against model::path in tests/model_self.rs). Docs functions: rp_coarsening_path "every
+// state from the histogram (step 0) to the root. Each step merges the cherry of least priority. penalty = n_leaves /
+// tau"; rp_select "the state on the path with the least loocv_score ('loocv'), or the greatest loglik - penalty
+// ('penalised')"; NOTES.md Section 6 (ties: the earliest state).
+
+fn path_cases() -> impl Gen<Value = Large> {
+    (|g: &mut Source| {
+        let mut c = large().generate(g);
+        c.rows = *g.weighted(&[(2, ROWS[0]), (3, ROWS[1]), (3, ROWS[2]), (2, ROWS[3])]);
+        c.threshold = if c.spc { Some(*g.pick(&[0.001, 0.01, 0.1])) } else { Some(*g.pick(&[3.0, 10.0, 50.0, 1000.0])) };
+        if g.bool_with(0.3) {
+            // many leaves: many uniform rows, a low threshold and a depth that lets the tree split (NOTES.md, reach)
+            c.rows = *g.pick(&[ROWS[3], ROWS[4]]);
+            c.dist = Dist::Uniform;
+            c.depth = g.int(20u32..=40);
+            c.spc = false;
+            c.threshold = Some(3.0);
+        }
+        c.tau = *g.pick(&[0.25, 1.0, 4.0, 100.0]);
+        c.groups = 1;
+        c.max_cells = false;
+        c
+    })
+    .with_shrink(|c: &Large, visit| {
+        let i = ROWS.iter().position(|&r| r == c.rows).unwrap_or(0);
+        if i > 0 {
+            visit(Large { rows: ROWS[i - 1], ..c.clone() })?;
+        }
+        if c.lo.len() > 1 {
+            visit(Large { lo: c.lo[..1].to_vec(), hi: c.hi[..1].to_vec(), ..c.clone() })?;
+        }
+        if c.specials {
+            visit(Large { specials: false, ..c.clone() })?;
+        }
+        if c.dist != Dist::Uniform {
+            visit(Large { dist: Dist::Uniform, ..c.clone() })?;
+        }
+        if c.depth > 1 {
+            visit(Large { depth: c.depth / 2, ..c.clone() })?;
+        }
+        std::ops::ControlFlow::Continue(())
+    })
+}
+
+fn json_rows(s: &Section, what: &str, c: &Large) -> Vec<serde_json::Value> {
+    if !s.errs.is_empty() {
+        fail(&format!("p7:error:{what}"), &format!("{:?}\n{c:#?}", s.errs));
+    }
+    s.rows.iter().map(|r| serde_json::from_str(r).expect("a JSON row")).collect()
+}
+
+fn pairs(rows: &[serde_json::Value]) -> Vec<(u128, u64)> {
+    let mut v: Vec<(u128, u64)> = rows
+        .iter()
+        .map(|r| (r["label"].as_str().unwrap().parse().unwrap(), r["count"].as_u64().unwrap()))
+        .collect();
+    v.sort();
+    v
+}
+
+fn check_path(c: &Large) {
+    std::env::set_var("EPH_TIMEOUT_S", "240");
+    let args = c.args();
+    let tau = format!("{:?}", c.tau);
+    let mut sc = Script::new();
+    sc.stmt("SET threads = 8").stmt(&c.table_sql());
+    let sh = sc.section(&format!("SET threads = {}; CREATE TABLE h AS SELECT rp_histogram(x, {args}) AS h FROM pts", c.threads));
+    let s_n = sc.section("SELECT h.n AS n FROM h");
+    let s_leaves = sc.section("SELECT label::VARCHAR AS label, count FROM rp_leaves((SELECT h FROM h))");
+    let s_path = sc.section(&format!(
+        "SELECT step, n_leaves, loglik, penalty, loocv_score FROM rp_coarsening_path((SELECT h FROM h), tau := {tau}) ORDER BY step"));
+    let s_loo = sc.section("SELECT label::VARCHAR AS label, count FROM rp_leaves((SELECT rp_select(h) FROM h))");
+    let s_pl = sc.section(&format!(
+        "SELECT label::VARCHAR AS label, count FROM rp_leaves((SELECT rp_select(h, method := 'penalised', tau := {tau}) FROM h))"));
+    let s_idem = sc.section(&format!(
+        "SELECT rp_to_blob(rp_select(rp_select(h))) IS NOT DISTINCT FROM rp_to_blob(rp_select(h)) AS loocv, \
+                rp_to_blob(rp_select(rp_select(h, method := 'penalised', tau := {tau}), method := 'penalised', tau := {tau})) \
+                  IS NOT DISTINCT FROM rp_to_blob(rp_select(h, method := 'penalised', tau := {tau})) AS penalised FROM h"));
+    let out = sc.run();
+    check_crash(&out);
+    if !out.pre.errs.is_empty() {
+        fail("p7:setup", &format!("{:?}\n{c:#?}\n{}", out.pre.errs, c.table_sql()));
+    }
+    json_rows(&out.sections[sh], "histogram", c);
+    let n = json_rows(&out.sections[s_n], "n", c)[0]["n"].as_u64().unwrap_or(0);
+    ephyra::cover(n > 0, "a non-empty histogram");
+    if n == 0 {
+        return;
+    }
+    let leaves = pairs(&json_rows(&out.sections[s_leaves], "leaves", c));
+    let root = model::root_volume(&c.lo, &c.hi);
+    let prio = if c.spc { model::Prio::Spc } else { model::Prio::Seb };
+    let (want, merges) = model::fast_path(&leaves, n, root, prio);
+    let got = json_rows(&out.sections[s_path], "path", c);
+    ephyra::cover(leaves.len() >= 1000, "1,000 leaves or more");
+    ephyra::cover(leaves.len() >= 100_000, "100,000 leaves or more");
+    ephyra::cover(c.spc, "spc");
+    if got.len() != want.len() {
+        fail("p7:path_length", &format!("got {} steps, want {}\n{c:#?}", got.len(), want.len()));
+    }
+    let ll_scale = want.iter().map(|s| s.ll_mag).fold(1.0, f64::max);
+    let loo_scale = want.iter().map(|s| s.loo_mag).fold(1.0, f64::max);
+    for (k, (g, m)) in got.iter().zip(&want).enumerate() {
+        let loo_ok = match (g["loocv_score"].as_f64(), m.loocv) {
+            (None, None) => true,
+            (Some(a), Some(b)) => close(a, b, 1e-9, 1e-12 * loo_scale),
+            _ => false,
+        };
+        if g["n_leaves"].as_u64() != Some(m.n_leaves as u64)
+            || !close(g["loglik"].as_f64().unwrap(), m.loglik, 1e-9, 1e-12 * ll_scale)
+            || !close(g["penalty"].as_f64().unwrap(), m.n_leaves as f64 / c.tau, 1e-12, 0.0)
+            || !loo_ok
+        {
+            fail("p7:path_step", &format!("step {k} of {}: got {g}\nwant {m:?}\n{c:#?}", want.len()));
+        }
+    }
+    // rp_select: rp's chosen step is the earliest best by rp's own path; the model's score there must be the
+    // model's best within the tolerance, and rp_select's leaves must be the model's leaves at that step
+    for (sec, penalised) in [(s_loo, false), (s_pl, true)] {
+        let score = |g: &serde_json::Value| {
+            if penalised {
+                g["loglik"].as_f64().map(|l| l - g["penalty"].as_f64().unwrap())
+            } else {
+                g["loocv_score"].as_f64().map(|j| -j)
+            }
+        };
+        let best_rp = got.iter().filter_map(score).fold(f64::NEG_INFINITY, f64::max);
+        let k = got.iter().position(|g| score(g) == Some(best_rp)).unwrap_or(0);
+        let model_score = |s: &model::FastStep| if penalised { Some(s.loglik - s.n_leaves as f64 / c.tau) } else { s.loocv.map(|j| -j) };
+        let best = want.iter().filter_map(model_score).fold(f64::NEG_INFINITY, f64::max);
+        let scale = if penalised { ll_scale } else { loo_scale };
+        let name = if penalised { "penalised" } else { "loocv" };
+        if let Some(v) = model_score(&want[k]) {
+            if !close(v, best, 1e-9, 1e-12 * scale) {
+                fail(&format!("p7:select_score_{name}"), &format!("rp's step {k} scores {v}, the model's best is {best}\n{c:#?}"));
+            }
+        }
+        let got_sel = pairs(&json_rows(&out.sections[sec], name, c));
+        if got_sel != model::state_at(&leaves, &merges, k) {
+            fail(&format!("p7:select_leaves_{name}"), &format!("step {k}: {} leaves, the model's state has {}\n{c:#?}",
+                 got_sel.len(), model::state_at(&leaves, &merges, k).len()));
+        }
+    }
+    let idem = json_rows(&out.sections[s_idem], "idempotent", c);
+    for key in ["loocv", "penalised"] {
+        if idem[0][key] != serde_json::Value::Bool(true) {
+            fail(&format!("p7:idempotent_{key}"), &format!("{}\n{c:#?}", idem[0]));
+        }
+    }
+}
+
+#[ephyra::test(gen = path_cases(), tests = 100)]
+fn p7_path_select(c: Large) {
+    check_path(&c);
 }
