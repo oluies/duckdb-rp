@@ -163,6 +163,11 @@ and after, and how to add an entry.
 Together these took `make examples` from 8 minutes to 2.8, and the finest histogram of each 10⁷-point example from
 6.3 to 6.8 s to between 0.24 and 1.0 s.
 
+In the browser the same changes did less. The playground's queries in DuckDB-WASM, built before #21 and on main
+after #35, went from 98.5 to 83.5 ms per run on 10⁵ uniform points at D = 20, and stayed at about 22 ms at the
+playground's defaults (10⁴ points): its histograms have at most 10⁵ cells, and DuckDB-WASM counts them on one
+thread ([benchmark/HISTORY.md](benchmark/HISTORY.md), 2026-12-20).
+
 ## DuckDB settings
 
 rp changes none of DuckDB's settings. These are the defaults on the Mac the numbers above come from (48 GB, 18

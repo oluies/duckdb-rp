@@ -14,6 +14,34 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-20: the playground in the browser, before #21 and after #35
+
+Not a change of its own: the playground's queries timed in DuckDB-WASM with the extension built before #21 (commit
+`e3754e7`) and on main after #35 (`0aa6bd0`), to see what #21 to #30 did in the browser. The wasm_eh builds are
+the distribution pipeline's artifacts (`rp-v2.0.0-extension-wasm_eh`) of those commits, loaded into DuckDB-WASM
+1.33.1-dev114.0 (DuckDB v2.0.0) in headless Chrome 159. Each setting ran once to warm up and 5 times timed; the
+figure is the median over 3 page loads of each build, alternating. Every setting gave the same n, skipped,
+cells, leaves and selected leaves with both builds. SEB, threshold 10, loocv, tau 1, as in the playground.
+
+| playground setting, ms per run (all six statements) | before | after | `rp_histogram` alone |
+|---|---|---|---|
+| mixture, 10⁴ points, D = 20 (the default) | 22.3 | 21.8 | 4.7 to 4.3 |
+| mixture, 10⁵ points, D = 10 | 38.0 | 38.2 | 10.8 to 10.6 |
+| mixture, 10⁵ points, D = 20 | 108.6 | 95.0 | 32.2 to 26.0 |
+| mixture, 10⁵ points, D = 40 | 125.5 | 122.4 | 45.8 to 44.5 |
+| uniform, 10⁵ points, D = 20 | 98.5 | 83.5 | 33.8 to 26.0 |
+| uniform, 10⁵ points, D = 40 | 109.9 | 93.0 | 44.5 to 35.3 |
+
+At most 1.2 times faster per run: the playground's histograms have at most 10⁵ cells, where the counting is a
+small part, and DuckDB-WASM runs them on one thread. `rp_leaves` went from 8 to 9 ms to 6 to 7.5 ms at 10⁵
+points; `rp_select` and `rp_coarsening_path` gained up to 1.1 times; generating the points took the same time.
+
+To rerun: download the two artifacts into `benchmark/wasm/before/` and `benchmark/wasm/after/`
+(`gh run download <run> -n rp-v2.0.0-extension-wasm_eh -D benchmark/wasm/before`), start
+`python3 -I benchmark/wasm/serve.py 8765 results.jsonl` in `benchmark/wasm`, and open
+`http://127.0.0.1:8765/bench.html?build=before` (and `after`) in a browser, headless or not; each page load
+appends one line of JSON.
+
 ## 2026-12-19: the thread states of `rp_histogram` merge in parallel ([#30](https://github.com/oluies/duckdb-rp/pull/30))
 
 At depths 27 to 63, combining two thread states no longer inserts one's cells into the other's table: the target

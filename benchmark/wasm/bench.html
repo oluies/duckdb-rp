@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!-- The playground's statements (web/playground/app/src/Sql.scala) timed in DuckDB-WASM, the version web/playground
+     loads, with the extension's wasm_eh build from ./<build>/rp.duckdb_extension.wasm (?build=<build>). Each setting
+     runs once to warm up and 5 times timed; the medians are posted to /result (serve.py). benchmark/HISTORY.md,
+     2026-12-20, says how to run it. -->
+<html><body><pre id="out">running</pre>
+<script type="module">
+import { startDuckDB } from './duckdb.js';
+const build = new URLSearchParams(location.search).get('build');
+const u = k => `((hash(i, ${k}) % 1000003) + 0.5) / 1000003.0`;
+const gauss = k => `(sqrt(-2 * ln(${u(k)})) * cos(2 * pi() * ${u(k + 1)}))`;
+const DATA = {
+  uniform: `[${u(0)}, ${u(1)}]`,
+  mixture: `[[0.3, 0.7, 0.45][i % 3 + 1] + 0.07 * ${gauss(0)}, [0.3, 0.55, 0.78][i % 3 + 1] + 0.07 * ${gauss(2)}]`,
+};
+const CASES = [
+  ['mixture', 10000, 20], ['mixture', 100000, 10], ['mixture', 100000, 20], ['mixture', 100000, 40],
+  ['uniform', 100000, 20], ['uniform', 100000, 40],
+];
+// The playground's statements (web/playground/app/src/Sql.scala), SEB threshold 10, loocv, tau 1.
+const stmts = (d, n, D) => [
+  ['points', `CREATE OR REPLACE TABLE pts AS SELECT ${DATA[d]} AS x FROM range(${n}) r(i)`],
+  ['histogram', `CREATE OR REPLACE TABLE hist AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], ${D}, priority := 'seb', threshold := 10.0) AS h FROM pts`],
+  ['select', `CREATE OR REPLACE TABLE shown AS SELECT rp_select(h, method := 'loocv', tau := 1.0) AS h FROM hist`],
+  ['leaves', `SELECT label::VARCHAR AS label, depth, count, volume, density FROM rp_leaves((SELECT h FROM shown))`],
+  ['path', `SELECT n_leaves, min(loocv_score) AS loocv, max(loglik - penalty) AS pl FROM rp_coarsening_path((SELECT h FROM hist), tau := 1.0) GROUP BY n_leaves ORDER BY n_leaves`],
+  ['summary', `SELECT h.n AS n, h.n_skipped AS skipped, len(h.cells) AS cells, len(h.leaves) AS leaves, (SELECT len(h.leaves) FROM shown) AS shown FROM hist`],
+];
+const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+const out = { build, ua: navigator.userAgent, cases: [] };
+try {
+  const conn = await startDuckDB(`./${build}/rp.duckdb_extension.wasm`);
+  out.version = (await conn.query('SELECT version() AS v')).toArray()[0].v;
+  for (const [d, n, D] of CASES) {
+    const times = {}; let summary = null;
+    for (let rep = 0; rep < 6; rep++) {         // 1 warm-up, 5 timed
+      for (const [name, sql] of stmts(d, n, D)) {
+        const t = performance.now(); const r = await conn.query(sql); const dt = performance.now() - t;
+        if (rep > 0) (times[name] ??= []).push(dt);
+        if (name === 'summary') summary = r.toArray()[0].toJSON();
+      }
+    }
+    const med = Object.fromEntries(Object.entries(times).map(([k, v]) => [k, median(v)]));
+    med.total = Object.values(med).reduce((a, b) => a + b, 0);
+    for (const k in summary) if (typeof summary[k] === 'bigint') summary[k] = Number(summary[k]);
+    out.cases.push({ data: d, n, D, ms: med, summary });
+  }
+} catch (e) { out.error = String(e); }
+document.getElementById('out').textContent = JSON.stringify(out);
+await fetch('/result', { method: 'POST', body: JSON.stringify(out) });
+</script></body></html>
