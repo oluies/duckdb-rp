@@ -84,6 +84,18 @@ jobs:
         with:
           distribution: temurin
           java-version: "25"
+      - name: Cache mill and its dependencies
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cache/mill
+            ~/.cache/coursier
+          key: mill-${{ runner.os }}-${{ hashFiles('web/playground/mill', 'web/playground/build.mill') }}
+          restore-keys: mill-${{ runner.os }}-
+      # Maven Central answers 429 (rate limit) at times: the Pages run of 2026-12-19 failed fetching mill.
+      - name: Fetch mill (retried)
+        working-directory: web/playground
+        run: for i in 1 2 3 4; do ./mill --ticker false --version && exit 0; sleep $((i * 30)); done; exit 1
       - run: make -C web/playground test
       - name: Assemble the playground
         run: make -C web/playground dist WASM="$GITHUB_WORKSPACE/wasm/rp.duckdb_extension.wasm"
