@@ -220,7 +220,17 @@ make notebook               # the marimo notebook, asserting every formula again
 make examples               # the SparkDensityTree-examples notebooks on rp, next to their results (manual)
 make compare_reference      # against the SparksInTheDark reference (sbt, Spark, Java 17; manual)
 benchmark/run.sh            # 1e6..1e8 points, d = 2 and 10: wall time and peak memory
+(cd test/ephyra && cargo test --release)   # property tests with Ephyra, against the release build (manual)
 ```
+
+`test/ephyra` runs property tests on generated data with [Ephyra](https://github.com/datadog-labs/ephyra),
+one fresh `duckdb` process per case. P1 compares cells, leaves, the path and the selection with a model in
+Rust, and P7 does the same for the path and the selection on histograms of up to 10^6 leaves. P2 checks that
+one blob comes out on 1 and 4 threads, from `rp_histogram_stream`, from merged parts and after a round trip;
+P3 feeds mutated blobs and STRUCTs to every function; P4 to P6 repeat P2 on up to 2.5·10^6 rows and 18
+threads and check the `rp_max_cells` limit and `rp_density`. P0 is no crash, hang or internal error in any
+case. The properties, their sources, the runs and the bugs found (F1 to F3, all fixed) are in
+[test/ephyra/NOTES.md](test/ephyra/NOTES.md). CI does not run it.
 
 The extension is C++17 with no dependencies beyond DuckDB. `src/core` holds the algorithm and has no
 DuckDB headers. `src/functions` registers on DuckDB's stable C API. `src/cpp` holds the C++ entry point
