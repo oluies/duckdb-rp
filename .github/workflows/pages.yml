@@ -90,12 +90,17 @@ jobs:
           path: |
             ~/.cache/mill
             ~/.cache/coursier
-          key: mill-${{ runner.os }}-${{ hashFiles('web/playground/mill', 'web/playground/build.mill') }}
-          restore-keys: mill-${{ runner.os }}-
-      # Maven Central answers 429 (rate limit) at times: the Pages run of 2026-12-19 failed fetching mill.
-      - name: Fetch mill (retried)
+          # Its own key: a cache whose key matched exactly is not saved again, and the core tests' cache
+          # lacks what fullLinkJS needs.
+          key: mill-pages-${{ runner.os }}-${{ hashFiles('web/playground/mill', 'web/playground/build.mill') }}
+          restore-keys: |
+            mill-pages-${{ runner.os }}-
+            mill-${{ runner.os }}-
+      # Maven Central answers 429 (rate limit) at times: Pages failed fetching mill on 2026-12-19, and fetching
+      # fullLinkJS's dependencies on 2026-12-20. Resolve and link everything here, retried, before the tests.
+      - name: Fetch mill and the playground's dependencies (retried)
         working-directory: web/playground
-        run: for i in 1 2 3 4; do ./mill --ticker false --version && exit 0; sleep $((i * 30)); done; exit 1
+        run: for i in 1 2 3 4; do ./mill --ticker false app.fullLinkJS && exit 0; sleep $((i * 60)); done; exit 1
       - run: make -C web/playground test
       - name: Assemble the playground
         run: make -C web/playground dist WASM="$GITHUB_WORKSPACE/wasm/rp.duckdb_extension.wasm"
