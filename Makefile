@@ -107,9 +107,10 @@ examples_fullsize: release
 	$(FULLSIZE) utb 2 4.375e10 1.875e10 20
 	$(FULLSIZE) cross2d 4.375e10 1.875e10 23
 
-# The repository's social preview image (1280 x 640) from a real histogram; upload it in the repository's
-# Settings > General > Social preview (GitHub has no API for it).
+# The social preview image (1280 x 640) from a real histogram, for the docs site, the playground and the repository;
+# upload it for the last in Settings > General > Social preview (GitHub has no API for it).
 .PHONY: social_preview
 social_preview: release
 	uv run --quiet --no-project --python 3.15 --with duckdb==2.0.1 --with matplotlib python -I \
 		tools/social/preview.py $(EXTENSION_BINARY) .github/social-preview.png
+	cp .github/social-preview.png website/static/img/social-card.png

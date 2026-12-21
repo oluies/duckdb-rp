@@ -1,11 +1,10 @@
-"""The repository's social preview image (1280 x 640, GitHub's size) from a real rp histogram.
+"""The social preview card (1280 x 640, GitHub's size) from a real rp histogram.
 
-    make social_preview      # writes .github/social-preview.png
+    make social_preview      # writes .github/social-preview.png and website/static/img/social-card.png
 
-A 2-d Gaussian mixture is histogrammed by the extension (rp_histogram, SEB), and its leaves are drawn as the
-boxes of the regular paving, shaded by density. Each leaf's box is rebuilt from its label: the bits below the
-leading 1 are the left (0) / right (1) choices from the root, and in [0, 1]^2 the splits alternate x, y (the
-first widest side, ties to the lowest index). Everything that matters stays 40 px inside the edges.
+Two million points on a two-armed spiral are histogrammed by the extension (rp_histogram, SEB) on the box
+[0, 2] x [0, 1], and its leaves are drawn as the boxes of the regular paving, coloured by density. Each leaf's box
+is rebuilt from its label: the bits below the leading 1 are the left (0) / right (1) choices from the root.
 """
 
 import sys
@@ -17,93 +16,93 @@ import duckdb
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.collections import PatchCollection
-from matplotlib.colors import LogNorm
+from matplotlib.colors import LinearSegmentedColormap, LogNorm
 from matplotlib.patches import Rectangle
 
-W, H, DPI = 1280, 640, 100
-SAFE = 40  # px kept clear on every side
+W, H, DPI, N = 1280, 640, 100, 2_000_000
+PAPER, INK, MUTED = "#0f0d1a", "#ffffff", "#c9c3dc"
+CMAP = LinearSegmentedColormap.from_list(
+    "rp", ["#17132b", "#2c1a55", "#6a1f7c", "#b5367a", "#f0605d", "#feb078", "#fdf6b5"]
+)
 
-POINTS = """
-SELECT [0.25 + 0.25 * (i % 3) + 0.08 * sqrt(-2 * ln(u1)) * cos(2 * pi() * u2),
-        0.30 + 0.20 * (i % 3) + 0.09 * sqrt(-2 * ln(u3)) * sin(2 * pi() * u4)] AS x
-FROM (SELECT i, ((hash(i * 256 + 1) % 2147483629) + 1) / 2147483630.0 AS u1,
-                ((hash(i * 256 + 2) % 2147483629) + 1) / 2147483630.0 AS u2,
-                ((hash(i * 256 + 3) % 2147483629) + 1) / 2147483630.0 AS u3,
-                ((hash(i * 256 + 4) % 2147483629) + 1) / 2147483630.0 AS u4
-      FROM range(400000) r(i))
+POINTS = f"""
+SELECT [1.47 + 0.95 * r * cos(a) + 0.015 * (0.4 + 3 * r) * g1, 0.5 + 0.78 * r * sin(a) + 0.015 * (0.4 + 3 * r) * g2] AS x
+FROM (SELECT 0.50 * sqrt(u1) * u1 ** 0.25 AS r, 7.5 * sqrt(u1) + pi() * (i % 2) AS a,
+             sqrt(-2 * ln(u2)) * cos(2 * pi() * u3) * 1.6 AS g1, sqrt(-2 * ln(u2)) * sin(2 * pi() * u3) * 1.6 AS g2
+      FROM (SELECT i, {", ".join(f"((hash(i * 256 + {k}) % 2147483629) + 1) / 2147483630.0 AS u{k}" for k in (1, 2, 3))}
+            FROM range({N}) r(i)))
 """
 
 
 def leaves(extension: str) -> list[tuple[int, float]]:
-    """(label, density) of every leaf of the histogram."""
     con = duckdb.connect(config={"allow_unsigned_extensions": "true"})
     con.load_extension(extension)
-    con.execute(
-        f"CREATE TABLE h AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 30, threshold := 700) AS h FROM ({POINTS})"
-    )
-    rows = con.execute("SELECT label::VARCHAR, density FROM rp_leaves((SELECT h FROM h))").fetchall()
+    rows = con.execute(f"""
+        WITH h AS (SELECT rp_histogram(x, [0.0, 0.0], [2.0, 1.0], 30, threshold := 1500, keep_cells := false) AS h
+                   FROM ({POINTS}))
+        SELECT label::VARCHAR, density FROM rp_leaves((SELECT h FROM h))""").fetchall()
     return [(int(label), density) for label, density in rows]
 
 
 def box(label: int) -> tuple[float, float, float, float]:
-    """(x, y, width, height) of a label's cell in [0, 1]^2."""
-    lo, hi = [0.0, 0.0], [1.0, 1.0]
-    for k, bit in enumerate(bin(label)[3:]):
-        axis = k % 2
-        mid = (lo[axis] + hi[axis]) / 2
-        if bit == "1":
-            lo[axis] = mid
-        else:
-            hi[axis] = mid
+    """(x, y, width, height) of a label's cell: halve the first widest side at every bit."""
+    lo, hi = [0.0, 0.0], [2.0, 1.0]
+    for bit in bin(label)[3:]:
+        axis = 0 if hi[0] - lo[0] >= hi[1] - lo[1] else 1
+        (lo if bit == "1" else hi)[axis] = (lo[axis] + hi[axis]) / 2
     return lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]
 
 
 def draw(cells: list[tuple[int, float]], out: str) -> None:
-    ink, paper, muted = "#1d1b17", "#faf7f0", "#5f5a50"
-    fig = plt.figure(figsize=(W / DPI, H / DPI), dpi=DPI, facecolor=paper)
-
-    # the paving: a square inside the safe area on the left
-    side = H - 2 * (SAFE + 24)
-    ax = fig.add_axes([(SAFE + 24) / W, (SAFE + 24) / H, side / W, side / H])
-    positive = [d for _, d in cells if d > 0]
-    norm = LogNorm(vmin=min(positive), vmax=max(positive))
-    rects = PatchCollection(
-        [Rectangle(box(label)[:2], *box(label)[2:]) for label, _ in cells],
-        cmap="magma_r",
-        norm=norm,
-        edgecolor=paper,
-        linewidth=0.5,
-    )
-    rects.set_array([max(d, norm.vmin) for _, d in cells])
-    # the root box: leaves with no point are not listed, so it shows through as the lowest density
-    ax.add_patch(Rectangle((0, 0), 1, 1, facecolor=plt.get_cmap("magma_r")(0.0), edgecolor=muted, linewidth=0.8))
-    ax.add_collection(rects)
-    ax.set_xlim(0, 1)
-    ax.set_ylim(0, 1)
-    ax.set_aspect("equal")
+    fig = plt.figure(figsize=(W / DPI, H / DPI), dpi=DPI, facecolor=PAPER)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set(xlim=(0, 2), ylim=(0, 1))
     ax.axis("off")
-
-    # the text on the right
-    left = (SAFE + 24 + side + 56) / W
-    fig.text(left, 0.70, "duckdb-rp", fontsize=58, fontweight="bold", color=ink, family="DejaVu Sans")
-    fig.text(left, 0.59, "Adaptive multivariate histograms", fontsize=25, color=ink, family="DejaVu Sans")
-    fig.text(left, 0.53, "as regular pavings, in DuckDB", fontsize=25, color=ink, family="DejaVu Sans")
-    fig.text(
-        left, 0.40, "SELECT rp_histogram(x, lo, hi, D) FROM points", fontsize=15, color=muted, family="DejaVu Sans Mono"
+    d = [density for _, density in cells]
+    rects = PatchCollection(
+        [Rectangle(b[:2], *b[2:]) for b in (box(label) for label, _ in cells)],
+        cmap=CMAP,
+        norm=LogNorm(min(d), max(d)),
+        edgecolor=PAPER,
+        linewidth=0.6,
     )
-    fig.text(
-        left,
-        0.20,
-        f"{len(cells):,} leaves of 400,000 points\nSainudiin, Tucker & Wiklund (arXiv:2012.14847)",
-        fontsize=14,
-        color=muted,
-        family="DejaVu Sans",
-        linespacing=1.6,
+    rects.set_array(d)
+    ax.add_collection(rects)
+    # darken towards the left, so the text stays readable over the paving
+    fade = LinearSegmentedColormap.from_list(
+        "fade",
+        [
+            (0, (*matplotlib.colors.to_rgb(PAPER), 0.97)),
+            (0.55, (*matplotlib.colors.to_rgb(PAPER), 0.86)),
+            (1, (*matplotlib.colors.to_rgb(PAPER), 0.0)),
+        ],
     )
-    fig.savefig(out, dpi=DPI, facecolor=paper)
+    ax.imshow([[k / 255 for k in range(256)]], cmap=fade, extent=(0, 1.08, 0, 1), aspect="auto", zorder=2)
+    font = {"family": ["Helvetica Neue", "DejaVu Sans"], "zorder": 3}
+    ax.text(0.095, 0.66, "duckdb-rp", fontsize=74, fontweight="bold", color=INK, **font)
+    ax.text(
+        0.10,
+        0.475,
+        "Adaptive multivariate\nhistograms in SQL",
+        fontsize=33,
+        color=INK,
+        linespacing=1.3,
+        va="center",
+        **font,
+    )
+    ax.text(
+        0.10,
+        0.27,
+        "rp_histogram(x, lo, hi, D)",
+        fontsize=20,
+        color="#feb078",
+        zorder=3,
+        family=["Menlo", "DejaVu Sans Mono"],
+    )
+    ax.text(0.10, 0.12, f"{N // 1_000_000} million points, {len(cells):,} boxes", fontsize=20, color=MUTED, **font)
+    fig.savefig(out, dpi=DPI, facecolor=PAPER)
 
 
 if __name__ == "__main__":
-    extension, out = sys.argv[1], sys.argv[2]
-    draw(leaves(extension), out)
-    print(f"wrote {out}")
+    draw(leaves(sys.argv[1]), sys.argv[2])
+    print(f"wrote {sys.argv[2]}")

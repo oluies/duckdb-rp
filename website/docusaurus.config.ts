@@ -46,6 +46,7 @@ const config: Config = {
   markdown: {hooks: {onBrokenMarkdownLinks: 'throw'}},
 
   themeConfig: {
+    image: 'img/social-card.png', // og:image and twitter:image; made by make social_preview
     navbar: {
       title: 'rp',
       logo: {alt: 'rp', src: 'img/favicon.svg', href: '/'},
