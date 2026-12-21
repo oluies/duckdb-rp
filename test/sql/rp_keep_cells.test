@@ -1,0 +1,112 @@
+# name: test/sql/rp_keep_cells.test
+# description: rp_histogram(keep_cells := false): the tree alone, equal everywhere but where the cells are needed
+# group: [sql]
+
+require rp
+
+statement ok
+CREATE TABLE pts AS
+SELECT i % 3 AS g, [(hash(i) % 1000003) / 1000003.0, ((hash(i * 7 + 1) % 1000003) / 1000003.0) ** 2] AS x
+FROM range(100000) r(i);
+
+# one row per group, with and without cells
+foreach depth 20 40 80
+
+foreach priority seb spc
+
+statement ok
+CREATE OR REPLACE TABLE r AS
+SELECT g, rp_histogram(x, [0, 0], [1, 1], {depth}, priority := '{priority}') AS w,
+       rp_histogram(x, [0, 0], [1, 1], {depth}, priority := '{priority}', keep_cells := false) AS wo
+FROM pts GROUP BY g;
+
+query IIIII
+SELECT count(*), bool_and(wo.cells IS NULL AND len(w.cells) > 0), bool_and(w.leaves = wo.leaves AND w.n = wo.n),
+       bool_and(rp_leaf_list(w) = rp_leaf_list(wo)), bool_and(rp_path_list(w, 1.0) = rp_path_list(wo, 1.0)) FROM r;
+----
+3	true	true	true	true
+
+query III
+SELECT bool_and(rp_select(w).leaves = rp_select(wo).leaves), bool_and(rp_select(wo).cells IS NULL),
+       bool_and(rp_select(w, method := 'penalised').leaves = rp_select(wo, method := 'penalised').leaves) FROM r;
+----
+true	true	true
+
+query II
+SELECT count(*), bool_and(rp_density(w, p) = rp_density(wo, p)) FROM r, (SELECT [i / 50.0, j / 50.0] AS p FROM range(51) a(i), range(51) b(j));
+----
+7803	true
+
+endloop
+
+endloop
+
+# storing (and so merging) needs the cells
+statement error
+SELECT rp_to_blob(wo) FROM r;
+----
+keep_cells := false
+
+# keep_cells := true is the default
+query I
+SELECT rp_histogram(x, [0], [1], 5) = rp_histogram(x, [0], [1], 5, keep_cells := true) FROM (VALUES ([0.1]), ([0.7])) t(x);
+----
+true
+
+# no point in the box: cells is an empty list with cells kept, NULL without; no row at all: NULL
+query IIII
+SELECT len(rp_histogram(x, [0], [1], 5).cells), rp_histogram(x, [0], [1], 5, keep_cells := false).cells IS NULL,
+       rp_histogram(x, [0], [1], 5, keep_cells := false).n, rp_histogram(x, [0], [1], 5, keep_cells := false).n_skipped
+FROM (VALUES ([2.0])) t(x);
+----
+0	true	0	1
+
+query I
+SELECT rp_histogram(x, [0], [1], 5, keep_cells := false) IS NULL FROM (SELECT [0.5] AS x WHERE false);
+----
+true
+
+# the tree is still validated: leaf counts must sum to n
+statement error
+SELECT rp_density(struct_update(rp_histogram(x, [0], [1], 5, keep_cells := false), n := 7::BIGINT), [0.5]) FROM (VALUES ([0.1])) t(x);
+----
+leaf counts do not sum to n
+
+statement error
+SELECT rp_leaf_list(struct_update(rp_histogram(x, [0], [1], 5, keep_cells := false), n := 7::BIGINT)) FROM (VALUES ([0.1])) t(x);
+----
+leaf counts do not sum to n
+
+statement error
+SELECT rp_histogram(x, [0], [1], 5, keep_cells := NULL) FROM (VALUES ([0.1])) t(x);
+----
+NULL
+
+# rp_histogram_stream: the same option, the same histogram as the aggregate with and without cells
+foreach priority seb spc
+
+query III
+SELECT s.h = a.h, s.h.cells IS NULL, k.h.cells IS NOT NULL
+FROM rp_histogram_stream('SELECT x FROM pts', [0, 0], [1, 1], 40, priority := '{priority}', keep_cells := false) s,
+     rp_histogram_stream('SELECT x FROM pts', [0, 0], [1, 1], 40, priority := '{priority}') k,
+     (SELECT rp_histogram(x, [0, 0], [1, 1], 40, priority := '{priority}', keep_cells := false) AS h FROM pts) a;
+----
+true	true	true
+
+endloop
+
+query III
+SELECT h.cells IS NULL, h.n, h.n_skipped
+FROM rp_histogram_stream('SELECT [2.0] FROM range(3)', [0.0], [1.0], 3, keep_cells := false);
+----
+true	0	3
+
+query I
+SELECT h IS NULL FROM rp_histogram_stream('SELECT [0.5] FROM range(0)', [0.0], [1.0], 3, keep_cells := false);
+----
+true
+
+statement error
+FROM rp_histogram_stream('SELECT [0.5]', [0.0], [1.0], 3, keep_cells := NULL);
+----
+keep_cells must not be NULL

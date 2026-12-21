@@ -208,7 +208,13 @@ struct Histogram {
 	uint64_t skipped = 0;     //!< rows outside the box, with NaN or with NULL coordinates
 	std::vector<Cell> cells;  //!< depth-D cells, sorted
 	std::vector<Leaf> leaves; //!< leaves of the adaptive (or selected) tree, left to right
+	bool has_cells = true;    //!< false: the cells were dropped (keep_cells := false), the tree stands alone
 
+	//! Frees the cells and keeps the tree: enough for densities, leaves, the path and selection, not for merging.
+	void DropCells() {
+		std::vector<Cell>().swap(cells);
+		has_cells = false;
+	}
 	double Volume(const Leaf &l) const {
 		return paving.VolumeAt(l.Depth());
 	}

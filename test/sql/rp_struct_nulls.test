@@ -6,6 +6,7 @@
 # compared them with a valid histogram (TRY: a valid histogram, then the malformed one, gives [density, NULL]).
 # rp_density reads no cells, only the header, the root box and the leaves: a histogram whose cells alone are
 # malformed still gives its tree's density there ([1.0, 1.0]), while rp_to_blob rejects it.
+# cells NULL is not malformed: it is a histogram made with keep_cells := false, which rp_to_blob cannot store.
 # Both rows go into one small table first, so that one scan chunk, and one thread's cache, sees the valid row and
 # then the malformed one.
 
@@ -83,7 +84,7 @@ SELECT list(TRY(rp_density(h, [0.3])) ORDER BY k) FROM pair;
 statement error
 SELECT rp_to_blob(struct_update(h, cells := NULL::STRUCT(label UHUGEINT, count BIGINT)[])) FROM base;
 ----
-histogram field cells is NULL
+the histogram has no cells
 
 # cells := list_transform(h.cells, lambda e: NULL::STRUCT(label UHUGEINT, count BIGINT))
 statement ok

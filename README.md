@@ -17,8 +17,10 @@ against the extension, and the [playground](https://oluies.github.io/duckdb-rp/d
 
 ```sql
 rp_cell(x DOUBLE[], lo DOUBLE[], hi DOUBLE[], D INTEGER) -> UHUGEINT          -- the depth-D cell of a point
-rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL)             -- aggregate -> histogram STRUCT
-rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ...)     -- the same, counted by GROUP BY (spills)
+rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL,             -- aggregate -> histogram STRUCT
+             keep_cells := true)                                             -- false: the tree alone, less memory
+rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ...,     -- the same, counted by GROUP BY (spills)
+                    keep_cells := ...)
 rp_density(h, x DOUBLE[]) -> DOUBLE
 rp_leaves(h) -> TABLE(label, depth, count, volume, density)
 rp_coarsening_path(h, tau := 1.0) -> TABLE(step, n_leaves, loglik, penalty, loocv_score)
@@ -45,6 +47,8 @@ A locally built extension is unsigned: start DuckDB with `-unsigned` (the CLI) o
 - The STRUCT keeps the depth-D cells, so `rp_merge_states` is exact and the result is the same on any number of
   threads. `make compare_reference` runs the Scala/Spark reference next to rp: leaves, coarsening paths,
   log-likelihood and LOO-CV agree exactly.
+- `keep_cells := false` leaves the cells out (`cells` is NULL). Densities, leaves, the coarsening path and the
+  selection are the same; storing with `rp_to_blob`, and so merging, needs the cells and fails.
 
 The formulas, their sources, and where the paper and the reference disagree are in [NOTES.md](NOTES.md); the
 binary format is in [FORMAT.md](FORMAT.md); benchmarks in [benchmark/README.md](benchmark/README.md), and the
@@ -152,6 +156,7 @@ and after, and how to add an entry.
 
 | change | what it did | example |
 |---|---|---|
+| [#37](https://github.com/oluies/duckdb-rp/pull/37) | `keep_cells := false` (opt-in) leaves the cells out of the result | uniform 10D, D = 54, 10⁸ points: 12.5 GB to 8.4 GB, 7.4 s to 5.1 s |
 | [#30](https://github.com/oluies/duckdb-rp/pull/30) | merges the thread states of `rp_histogram` in parallel (depths 27 to 63) | uniform 10D, D = 54, 10⁸ points: 23.4 s to 9.0 s, ahead of `rp_histogram_stream` (17.2 s) |
 | [#29](https://github.com/oluies/duckdb-rp/pull/29) | a flat hash table and a radix sort in `rp_histogram` (depths 27 to 63) | uniform 1D, D = 54, 10⁸ points: 70.3 s to 23.5 s |
 | [#28](https://github.com/oluies/duckdb-rp/pull/28) | the full-size runs count with the dense aggregate | 2D-LineMixtures-1TB: 53 to 42 minutes, 16.4 GB to 6.6 GB |

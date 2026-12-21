@@ -14,6 +14,31 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-21: `keep_cells := false` leaves the cells out of the result ([#37](https://github.com/oluies/duckdb-rp/pull/37))
+
+Opt-in: `rp_histogram` and `rp_histogram_stream` take `keep_cells` (default true). With false the cells are freed
+once the tree is built, and `cells` is NULL. Before, the aggregate's peak came after its merge, while the cells
+were written to the STRUCT and DuckDB stored it in a table. The leaves were identical in the cases compared (2D,
+10D and the 1,000 groups for the aggregate, 10D for the stream). `CREATE TEMP TABLE ... AS SELECT
+rp_histogram(...)`, threshold 100, medians of 5 alternating runs:
+
+| aggregate `rp_histogram` | before, peak | `keep_cells := false`, peak | before | `keep_cells := false` |
+|---|---|---|---|---|
+| uniform 10D, D = 54, 10⁸ points | 12.5 GB | 8.4 GB | 7.4 s | 5.1 s |
+| uniform 1D, D = 54, 10⁸ points | 13.1 GB | 9.1 GB | 9.6 s | 7.3 s |
+| uniform 2D, D = 60, 3·10⁷ points | 3.8 GB | 2.6 GB | 3.7 s | 2.9 s |
+| 1,000 groups, D = 40, 10⁷ points | 1.36 GB | 0.44 GB | 2.0 s | 1.4 s |
+
+With the default, `keep_cells := true`, the peak did not change and the times were within the runs' spread. Peaks
+are macOS's peak memory footprint (`/usr/bin/time -l`); compare figures within this table, not across entries.
+
+`rp_histogram_stream` gained no peak memory (medians of 3 runs: 11.7 and 11.8 GB in 10D, 11.5 and 11.5 GB in 1D,
+3.5 and 3.3 GB in 2D): the tree is built from all the cells, which are in memory by then. Its times varied too
+much between runs to compare.
+
+Measured and dropped the same day: freeing the thread tables during the parallel merge. It saved 0.2 GB of 12.4,
+because the peak came later and the freed memory stayed with the process.
+
 ## 2026-12-20: the playground in the browser, before #21 and after #35
 
 Not a change of its own: the playground's queries timed in DuckDB-WASM with the extension built before #21 (commit

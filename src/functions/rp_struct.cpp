@@ -79,6 +79,11 @@ idx_t AppendList(duckdb_vector list, idx_t row, idx_t len) {
 	return offset;
 }
 
+void SetRowNull(duckdb_vector v, idx_t row) {
+	duckdb_vector_ensure_validity_writable(v);
+	duckdb_validity_set_row_invalid(duckdb_vector_get_validity(v), row);
+}
+
 void WriteDoubles(duckdb_vector list, idx_t row, const std::vector<double> &values) {
 	const idx_t offset = AppendList(list, row, values.size());
 	double *out = Data<double>(duckdb_list_vector_get_child(list));
@@ -219,6 +224,9 @@ void rp_write_histogram(duckdb_vector out, idx_t row, const rp::Histogram &h) {
 	Data<int64_t>(Child(out, N))[row] = int64_t(h.n);
 	Data<int64_t>(Child(out, N_SKIPPED))[row] = int64_t(h.skipped);
 	WriteCells(Child(out, CELLS), row, h.cells);
+	if (!h.has_cells) { // NULL, not an empty list: that means no point in the box
+		SetRowNull(Child(out, CELLS), row);
+	}
 	WriteLeaves(Child(out, LEAVES), row, h);
 }
 
@@ -226,8 +234,7 @@ void rp_write_histogram_null(duckdb_vector out, idx_t row) {
 	for (idx_t f : {LO, HI, CELLS, LEAVES}) {
 		AppendList(Child(out, f), row, 0);
 	}
-	duckdb_vector_ensure_validity_writable(out);
-	duckdb_validity_set_row_invalid(duckdb_vector_get_validity(out), row);
+	SetRowNull(out, row);
 }
 
 namespace {
@@ -248,6 +255,11 @@ rp::Histogram ReadTree(duckdb_vector in, idx_t row) {
 
 rp::Histogram rp_read_histogram(duckdb_vector in, idx_t row) {
 	rp::Histogram h = ReadTree(in, row);
+	if (rp_row_is_null(Child(in, CELLS), row)) { // made with keep_cells := false
+		h.DropCells();
+		rp::ValidateTree(h);
+		return h;
+	}
 	h.cells = ReadPairs<rp::Cell>(Child(in, CELLS), row, CELL_COUNT, "cells");
 	rp::Validate(h);
 	return h;

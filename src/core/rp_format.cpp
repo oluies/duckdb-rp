@@ -187,6 +187,9 @@ Header ReadHeader(Reader &r) {
 } // namespace
 
 std::string Serialize(const Histogram &h) {
+	if (!h.has_cells) {
+		throw Error("rp: the histogram has no cells (keep_cells := false): storing and merging need them");
+	}
 	Writer w;
 	w.Reserve(40 + 16 * h.paving.lo.size() + 16 + kEntrySize * (h.cells.size() + h.leaves.size()));
 	w.Bytes(kMagic, 4);

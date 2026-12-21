@@ -16,7 +16,8 @@ STRUCT(dim INTEGER, max_depth INTEGER, lo DOUBLE[], hi DOUBLE[], priority VARCHA
 
 `cells` are the depth-D counts (the sufficient statistic), and `leaves` are the tree. (`dim` and `max_depth` stand
 for d and D: DuckDB STRUCT field names are case-insensitive.) Functions that take a histogram validate it:
-leaves must partition the cells, and counts must add up.
+leaves must partition the cells, and counts must add up. `cells` is NULL in a histogram made with
+`keep_cells := false`; then only the tree is checked.
 
 ## rp_cell
 
@@ -26,19 +27,25 @@ dimension mismatch, a box with `lo >= hi`, or D outside 0..127.
 
 ## rp_histogram
 
-`rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL)`: the aggregate. `priority` is `'seb'` (split
+`rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL, keep_cells := true)`: the aggregate. `priority` is `'seb'` (split
 while count > threshold, default 10) or `'spc'` (split while count > n/2 or
-(1 - count/n) · vol/root_vol > threshold, default 0.001). `lo`, `hi`, `D`, `priority` and `threshold` must be
-constants. It returns NULL for no rows (or only NULL rows). Rows that all fall outside the box give a histogram
+(1 - count/n) · vol/root_vol > threshold, default 0.001). `lo`, `hi`, `D`, `priority`, `threshold` and
+`keep_cells` must be constants. It returns NULL for no rows (or only NULL rows). Rows that all fall outside the box give a histogram
 with `n = 0`, no cells and no leaves, which keeps `n_skipped`, so merges count every skipped row.
+
+`keep_cells := false` returns the tree alone, with `cells` NULL. The leaves are the same, and `rp_density`,
+`rp_leaves`, `rp_coarsening_path` and `rp_select` give the same results. `rp_to_blob` fails, because storing and
+merging need the cells. Use it when there are many distinct cells and you will not merge: at 10⁸ cells the peak
+memory of the aggregate fell from 12.5 GB to 8.4 GB.
 
 ## rp_histogram_stream
 
-`rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ...) -> TABLE(h)`: the same histogram, but
-the cells are counted by DuckDB as a `GROUP BY` and sorted, and both spill to `temp_directory`. The query must
+`rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ..., keep_cells := ...) -> TABLE(h)`: the
+same histogram, but the cells are counted by DuckDB as a `GROUP BY` and sorted, and both spill to `temp_directory`. The query must
 return one column of points. It runs on a connection of its own, so it sees committed tables only. Use it when
 the distinct cells approach the number of points (high d or large D) or the data is larger than memory. The
-result still holds every cell.
+result still holds every cell, unless `keep_cells := false`; that makes the result smaller, but not the peak
+memory, because the tree is built from all the cells.
 
 ## rp_density
 
@@ -58,12 +65,12 @@ histogram (step 0) to the root. Each step merges the cherry of least priority. `
 ## rp_select
 
 `rp_select(h, method := 'loocv', tau := 1.0)`: the state on the path with the least `loocv_score`
-(`'loocv'`), or the greatest `loglik - penalty` (`'penalised'`). It keeps the cells.
+(`'loocv'`), or the greatest `loglik - penalty` (`'penalised'`). It keeps the cells, if `h` has them.
 
 ## rp_to_blob, rp_from_blob, rp_merge_states
 
 A versioned, platform-independent binary format (`FORMAT.md` in the repository). `rp_merge_states(a, b)` merges
-two blobs exactly, by adding depth-D counts. A NULL side counts as empty. Both must have the same box, D,
+two blobs exactly, by adding depth-D counts. A histogram without cells (`keep_cells := false`) has no blob. A NULL side counts as empty. Both must have the same box, D,
 priority and threshold.
 
 ## Settings

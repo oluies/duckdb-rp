@@ -411,10 +411,16 @@ Both give the same histogram, byte for byte (`test/sql/rp_stream.test`). They di
   the data is larger than memory. Its GROUP BY pre-aggregates per thread in small hash tables: with millions of
   evenly spread cells and billions of rows they barely reduce, and the spill grows with the rows (16.8 M cells
   from 8.75 * 10^9 rows filled 75 GB). There the aggregate's dense array is the better choice.
-- **Either way the result holds every cell.** The histogram STRUCT carries all depth-D cells (they are
+- **By default the result holds every cell.** The histogram STRUCT carries all depth-D cells (they are
   what makes `rp_merge_states` exact) and all leaves. When distinct cells are close to n, the result alone is
   about 24 bytes per cell plus 44 per leaf, which must fit in memory. Lowering D is the remedy: it bounds the
   cells by the box's resolution rather than by n. Benchmarks in `benchmark/README.md`.
+- **`keep_cells := false` (both) returns the tree alone.** The cells are freed once the tree is built and the
+  STRUCT's `cells` is NULL; an empty list still means that no point fell in the box. The density, the leaves,
+  the path and the selection need only the leaves, so they are unchanged, and the readers validate the tree
+  alone (`ValidateTree`). `rp_to_blob` refuses such a histogram: without the depth-D counts a merge could not be
+  exact. In the aggregate it removes the peak, which was DuckDB storing the result: 12.5 to 8.4 GB for 10^8
+  cells. In the stream the peak did not change.
 - `rp_histogram_stream` runs its query on a connection of its own. It sees committed tables, not the
   caller's temporary tables or uncommitted changes.
 
