@@ -94,18 +94,20 @@ examples: release
 # Uniform2D-1TB and 2D-LineMixtures-1TB at 4.375e10 + 1.875e10, generated in SQL and streamed into rp_histogram
 # (a dense array for D <= 26, flat tables merged in parallel up to 63). About 1 h 15 min on 18 threads, up to 27 GB.
 # The results go to notebooks/data/sparkdensitytree-examples/fullsize_results.json, which the examples notebook
-# shows.
+# shows, or to $RP_FULLSIZE_RESULTS. FULLSIZE_FLAGS=--no-cells builds the training histograms with
+# keep_cells := false: the same results, with 11 GB instead of 27.
+FULLSIZE_FLAGS ?=
 FULLSIZE := uv run --quiet --python 3.15 --with duckdb==2.0.1 --with numpy --with pyarrow python -I \
 	notebooks/sparkdensitytree_fullsize.py $(PROJ_DIR)$(EXTENSION_BINARY)
 .PHONY: examples_fullsize
 examples_fullsize: release
-	$(FULLSIZE) umde 1 1e8
-	$(FULLSIZE) umde 10 1e8
-	$(FULLSIZE) umde 100 1e8
-	$(FULLSIZE) umde 1000 1e8
-	$(FULLSIZE) utb 10 8.75e9 3.75e9 20
-	$(FULLSIZE) utb 2 4.375e10 1.875e10 20
-	$(FULLSIZE) cross2d 4.375e10 1.875e10 23
+	$(FULLSIZE) umde 1 1e8 $(FULLSIZE_FLAGS)
+	$(FULLSIZE) umde 10 1e8 $(FULLSIZE_FLAGS)
+	$(FULLSIZE) umde 100 1e8 $(FULLSIZE_FLAGS)
+	$(FULLSIZE) umde 1000 1e8 $(FULLSIZE_FLAGS)
+	$(FULLSIZE) utb 10 8.75e9 3.75e9 20 $(FULLSIZE_FLAGS)
+	$(FULLSIZE) utb 2 4.375e10 1.875e10 20 $(FULLSIZE_FLAGS)
+	$(FULLSIZE) cross2d 4.375e10 1.875e10 23 $(FULLSIZE_FLAGS)
 
 # The social preview image (1280 x 640) from a real histogram, for the docs site, the playground and the repository;
 # upload it for the last in Settings > General > Social preview (GitHub has no API for it).

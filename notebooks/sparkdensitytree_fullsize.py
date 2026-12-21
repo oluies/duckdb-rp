@@ -10,7 +10,12 @@ Usage (make examples_fullsize runs them all, about 1 h 15 min on 18 threads):
   uv run --python 3.15 --with duckdb==2.0.1 --with numpy --with pyarrow python -I \
       notebooks/sparkdensitytree_fullsize.py EXTENSION \\
       {umde D N | utb D N_TRAIN N_VAL DEPTH | cross2d N_TRAIN N_VAL DEPTH}
-Each run adds its results to notebooks/data/sparkdensitytree-examples/fullsize_results.json.
+Each run adds its results to notebooks/data/sparkdensitytree-examples/fullsize_results.json, or to the file named
+by RP_FULLSIZE_RESULTS.
+
+--no-cells (after the arguments) builds the training histogram with keep_cells := false. The chosen states are then
+validated as trees (rp_leaf_list), not against the cells, and the tree at twice the count limit comes from a second
+count of the points (uniform-mde only: in the 1 TB runs that would double the longest stage).
 """
 import ast, sys, time, math, heapq, json, os, platform
 from pathlib import Path
@@ -86,7 +91,23 @@ def cross_sample(rng, n):
     c = rng.choice(len(weights), size=n, p=weights)
     return rng.standard_normal((n, 2)) + means[c]
 
-def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print, lo=None, hi=None, make=None, pdf=None, sampler=None):
+def tree_at(F):
+    """The notebook's histogram_at for a finest histogram without cells: rp_leaf_list validates the state's leaves (in
+    order, no overlap, counts summing to n) and recomputes their depth, volume and density."""
+    def histogram_at(con, step, n, depth, table):
+        F["candidates"](con, [step], n)
+        con.execute(f"""
+            CREATE OR REPLACE TABLE {table} AS
+            SELECT struct_update(h, leaves := rp_leaf_list(struct_update(h, leaves := (
+                SELECT list({{'label': label, 'depth': depth::INTEGER, 'count': cnt::BIGINT, 'volume': volume,
+                              'density': density}} ORDER BY label << ({depth} - depth)::UHUGEINT)
+                FROM cand)))) AS h
+            FROM finest
+        """)
+    return histogram_at
+
+def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print, lo=None, hi=None, make=None, pdf=None, sampler=None,
+        keep_cells=True, recount=True):
     prof = F["Profile"]()
     lo, hi = lo or [0.0] * d, hi or [1.0] * d
     make = make or gen
@@ -96,17 +117,19 @@ def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print, lo=None,
     # D <= 63: the rp_histogram aggregate (a dense array of 2^D counters for D <= 26; deeper, flat tables merged
     # in parallel at finalize); beyond: rp_histogram_stream, which counts with DuckDB's GROUP BY and can spill
     dense = depth <= AGGREGATE_MAX_DEPTH
+    tree_only = "" if keep_cells else ", keep_cells := false"
+    histogram_at = F["histogram_at"] if keep_cells else tree_at(F)
     how = "dense array" if depth <= DENSE_MAX_DEPTH else "flat tables"
     finest_stage = f"finest: {f'rp_histogram ({how})' if dense else 'rp_histogram_stream'} over generated points"
     val_stage = f"validation: {f'rp_histogram cells ({how})' if dense else 'rp_cell + GROUP BY'} over generated points"
     with prof(finest_stage):
         q = make(con, n_train, d, 1)
         if dense:
-            con.execute(f"CREATE OR REPLACE TABLE finest AS SELECT rp_histogram(x, {box}, {depth}, threshold := {limit}) AS h FROM ({q})")
+            con.execute(f"CREATE OR REPLACE TABLE finest AS SELECT rp_histogram(x, {box}, {depth}, threshold := {limit}{tree_only}) AS h FROM ({q})")
         else:
-            con.execute(f"CREATE OR REPLACE TABLE finest AS SELECT h FROM rp_histogram_stream($${q}$$, {box}, {depth}, threshold := {limit})")
+            con.execute(f"CREATE OR REPLACE TABLE finest AS SELECT h FROM rp_histogram_stream($${q}$$, {box}, {depth}, threshold := {limit}{tree_only})")
     n_in, skipped, cells, finest_leaves = con.execute("SELECT h.n, h.n_skipped, len(h.cells), len(h.leaves) FROM finest").fetchone()
-    log(f"   finest: {finest_leaves:,} leaves, {cells:,} cells, n {n_in:,}, skipped {skipped:,}  [{prof.seconds[finest_stage]:.1f} s]")
+    log(f"   finest: {finest_leaves:,} leaves, {'no' if cells is None else f'{cells:,}'} cells, n {n_in:,}, skipped {skipped:,}  [{prof.seconds[finest_stage]:.1f} s]")
     with prof(val_stage):
         qv = make(con, n_val, d, 2)
         if dense:  # a histogram's cells are the validation points' (depth-D label, count) pairs
@@ -120,21 +143,27 @@ def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print, lo=None,
     lo_s, hi_s, cnt, rank = F["finest_nodes"](con, prof)
     curve = F["leaf_curve"](lo_s, hi_s, 0)
     last = int(rank.max()) + 1 if (rank >= 0).any() else 0
-    with prof("check: path state vs rp's tree at 2c"):
-        F["histogram_at"](con, int((rank >= 0)[cnt <= 2 * limit].sum()), n_in, depth, "derived")
-        con.execute(f"CREATE OR REPLACE TABLE seb2 AS SELECT rp_from_blob(rp_merge_states(rp_to_blob(struct_update(h, threshold := {2 * limit}::DOUBLE)), NULL)) AS h FROM finest")
-        same = "SELECT label, count FROM rp_leaves((SELECT h FROM {}))"
-        assert con.execute(f"({same.format('derived')}) EXCEPT ({same.format('seb2')})").fetchall() == []
-        assert con.execute(f"({same.format('seb2')}) EXCEPT ({same.format('derived')})").fetchall() == []
+    if keep_cells or recount:
+        with prof("check: path state vs rp's tree at 2c"):
+            histogram_at(con, int((rank >= 0)[cnt <= 2 * limit].sum()), n_in, depth, "derived")
+            if keep_cells:
+                con.execute(f"CREATE OR REPLACE TABLE seb2 AS SELECT rp_from_blob(rp_merge_states(rp_to_blob(struct_update(h, threshold := {2 * limit}::DOUBLE)), NULL)) AS h FROM finest")
+            elif dense:
+                con.execute(f"CREATE OR REPLACE TABLE seb2 AS SELECT rp_histogram(x, {box}, {depth}, threshold := {2 * limit}{tree_only}) AS h FROM ({q})")
+            else:
+                con.execute(f"CREATE OR REPLACE TABLE seb2 AS SELECT h FROM rp_histogram_stream($${q}$$, {box}, {depth}, threshold := {2 * limit}{tree_only})")
+            same = "SELECT label, count FROM rp_leaves((SELECT h FROM {}))"
+            assert con.execute(f"({same.format('derived')}) EXCEPT ({same.format('seb2')})").fetchall() == []
+            assert con.execute(f"({same.format('seb2')}) EXCEPT ({same.format('derived')})").fetchall() == []
     trace = []
     best, warned = F["get_mde"](con, curve, k, depth, n_in, last, trace.append, prof)
     for t in trace:
         log("     " + t)
-    F["histogram_at"](con, best, n_in, depth, "mde")
+    histogram_at(con, best, n_in, depth, "mde")
     with prof("LOO-CV: rp_select"):
         con.execute("CREATE OR REPLACE TABLE loocv AS SELECT rp_select(h) AS h FROM finest")
     out = {"name": name, "d": d, "n_train": n_train, "n_val": n_val, "depth": depth, "limit": limit,
-           "finest": finest_leaves, "cells": cells, "warned": warned, "trace": trace, "skipped": skipped,
+           "finest": finest_leaves, "cells": cells, "keep_cells": keep_cells, "warned": warned, "trace": trace, "skipped": skipped,
            "counting": f"rp_histogram ({how})" if dense else "rp_histogram_stream"}
     for t in ("finest", "mde", "loocv"):
         leaves, err_w, vol, err_u = con.execute(
@@ -155,11 +184,12 @@ def run(con, F, name, d, n_train, n_val, depth, limit, k=10, log=print, lo=None,
     return out
 
 HERE = Path(__file__).resolve().parent
-RESULTS = HERE / "data" / "sparkdensitytree-examples" / "fullsize_results.json"
+RESULTS = Path(os.environ.get("RP_FULLSIZE_RESULTS", HERE / "data" / "sparkdensitytree-examples" / "fullsize_results.json"))
 WORK = HERE.parent / "build" / "fullsize"
 
 if __name__ == "__main__":
-    ext, mode, *args = sys.argv[1:]
+    keep_cells = "--no-cells" not in sys.argv
+    ext, mode, *args = (a for a in sys.argv[1:] if a != "--no-cells")
     F = notebook_functions(HERE / "sparkdensitytree_examples.py")
     WORK.mkdir(parents=True, exist_ok=True)
     db = WORK / "work.db"
@@ -171,16 +201,16 @@ if __name__ == "__main__":
     if mode == "umde":   # uniform-mde: [0,1]^d, depth from volume 1/n^2, count limit 6500, n/5 test points
         d, n = int(args[0]), int(float(args[1]))
         depth = math.ceil(math.log2(float(n) ** 2))
-        key, res = f"uniform-mde d={d} n={n:.0e}", run(con, F, f"uniform-mde d={d} n={n:.0e}", d, n, n // 5, depth, 6500, log=log)
+        key, res = f"uniform-mde d={d} n={n:.0e}", run(con, F, f"uniform-mde d={d} n={n:.0e}", d, n, n // 5, depth, 6500, log=log, keep_cells=keep_cells)
     elif mode == "cross2d":  # 2D-LineMixtures-1TB: N_TRAIN N_VAL DEPTH, count limit 1e5, the notebook's root box
         n_train, n_val, depth = int(float(args[0])), int(float(args[1])), int(args[2])
         key = "2D-LineMixtures-1TB"
         res = run(con, F, f"{key} n={n_train:.3g}", 2, n_train, n_val, depth, 100_000, log=log,
-                  lo=CROSS_LO, hi=CROSS_HI, make=gen_cross, pdf=cross_pdf, sampler=cross_sample)
+                  lo=CROSS_LO, hi=CROSS_HI, make=gen_cross, pdf=cross_pdf, sampler=cross_sample, keep_cells=keep_cells, recount=False)
     else:                # Uniform{D}D-1TB: count limit 1e5, depth given (any depth from their tree's on gives the same tree)
         d, n_train, n_val, depth = int(args[0]), int(float(args[1])), int(float(args[2])), int(args[3])
         key = f"Uniform{d}D-1TB"
-        res = run(con, F, f"{key} n={n_train:.3g}", d, n_train, n_val, depth, 100_000, log=log)
+        res = run(con, F, f"{key} n={n_train:.3g}", d, n_train, n_val, depth, 100_000, log=log, keep_cells=keep_cells, recount=False)
     res["threads"] = con.execute("SELECT current_setting('threads')").fetchone()[0]
     import resource
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # bytes on macOS, KiB on Linux

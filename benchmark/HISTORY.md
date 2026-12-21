@@ -14,6 +14,29 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-21: the full-size runs without cells ([#39](https://github.com/oluies/duckdb-rp/pull/39))
+
+`make examples_fullsize FULLSIZE_FLAGS=--no-cells` builds the training histograms with `keep_cells := false` (#37).
+All seven runs gave the same finest, MDE and LOO-CV trees, MDE steps and L1 errors as with cells. The recorded runs
+with cells are those of 2026-12-19; uniform-mde was also rerun with cells just before each run without.
+
+| 10⁸ + 2·10⁷ points | with cells, recorded | with cells, rerun | without cells |
+|---|---|---|---|
+| uniform-mde, d = 1 | 2.0 min, 26.5 GB | 3.6 min, 16.3 GB | 0.4 min, 10.9 GB |
+| uniform-mde, d = 10 | 2.0 min, 27.4 GB | 2.5 min, 18.2 GB | 0.4 min, 10.9 GB |
+| uniform-mde, d = 100 | 2.1 min, 26.8 GB | 3.5 min, 17.5 GB | 0.8 min, 10.5 GB |
+| uniform-mde, d = 1000 | 4.1 min, 26.9 GB | 5.0 min, 16.6 GB | 4.6 min, 9.4 GB |
+
+Memory is the peak resident set. The reruns with cells were slower and showed less of it, probably because the Mac
+was short of memory and compressed or swapped pages; the recorded runs are the better comparison. Most of the gain
+is in the steps after counting, which no longer read 10⁸ cells: `rp_select` took 15 s in the recorded runs and now
+takes under 0.1 s. Part of it is a different check: the tree at twice the count limit came from the cells through a
+blob (45 s) and now comes from a second count of the points (7, 7, 16 and 120 s), which is why d = 1000 gains no time.
+
+The 1 TB runs have few cells: 5.0 to 5.0 minutes and 1.3 to 1.0 GB (Uniform10D), 21.8 to 20.6 minutes and 2.9 to
+2.7 GB (Uniform2D), 39.3 to 36.2 minutes and 4.8 to 4.2 GB (2D-LineMixtures), against the recorded runs. They skip
+that check, whose second count would double their longest stage.
+
 ## 2026-12-21: `keep_cells := false` leaves the cells out of the result ([#37](https://github.com/oluies/duckdb-rp/pull/37))
 
 Opt-in: `rp_histogram` and `rp_histogram_stream` take `keep_cells` (default true). With false the cells are freed

@@ -148,6 +148,11 @@ DuckDB's GROUP BY they took 7, 32 and 53 minutes and up to 4.7, 5.1 and 16.4 GB,
 reference's `getMDE` alone took 161 s, 965 s and 2,070 s for these three on the notebooks' Databricks cluster;
 rp's MDE takes 3 s, 10 s and 40 s.
 
+With `make examples_fullsize FULLSIZE_FLAGS=--no-cells` the training histograms leave their cells out
+(`keep_cells := false`, [#37](https://github.com/oluies/duckdb-rp/pull/37)). The results are the same. The uniform-mde
+runs then peak at 9 to 11 GB, and take 0.4, 0.4, 0.8 and 4.6 minutes for d = 1, 10, 100 and 1000. The 1 TB runs have
+few cells and hardly change.
+
 ### Performance history
 
 Each change below kept the results the same (identical histograms, blobs or leaf counts) and made rp faster or
