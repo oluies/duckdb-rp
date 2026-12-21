@@ -21,7 +21,8 @@ void rp_write_histogram(duckdb_vector out, idx_t row, const rp::Histogram &h);
 void rp_write_histogram_null(duckdb_vector out, idx_t row);
 
 //! Reads and validates the histogram at `row` of a flat histogram STRUCT vector (the row must be valid).
-//! Derived fields (leaf depth, volume, density) are recomputed, not trusted. Throws rp::Error.
+//! Derived fields (leaf depth, volume, density) are recomputed, not trusted. Throws rp::Error. With cells NULL
+//! (keep_cells := false) only the tree is validated, and has_cells is false.
 rp::Histogram rp_read_histogram(duckdb_vector in, idx_t row);
 
 //! Whether `row` of the vector is NULL.

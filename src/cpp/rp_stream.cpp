@@ -1,5 +1,6 @@
-// rp_histogram_stream(query VARCHAR, lo DOUBLE[], hi DOUBLE[], D INTEGER, priority := 'seb', threshold := NULL)
-//   -> TABLE(h histogram STRUCT), one row.
+// rp_histogram_stream(query VARCHAR, lo DOUBLE[], hi DOUBLE[], D INTEGER, priority := 'seb', threshold := NULL,
+//                     keep_cells := true)
+//   -> TABLE(h histogram STRUCT), one row. keep_cells := false returns cells NULL: the tree alone.
 //
 // The large-data path (NOTES.md, Section 13): instead of a hash map of cells in an aggregate state (heap memory,
 // invisible to memory_limit), DuckDB itself counts the cells,
@@ -33,6 +34,7 @@ struct StreamBind : public TableFunctionData {
 	Value lo, hi;
 	rp::Paving paving;
 	rp::Params params;
+	bool keep_cells = true;
 };
 
 struct StreamState : public GlobalTableFunctionState {
@@ -70,6 +72,17 @@ rp::Params StreamParams(TableFunctionBindInput &input) {
 	return params;
 }
 
+bool KeepCells(TableFunctionBindInput &input) {
+	auto it = input.named_parameters.find("keep_cells");
+	if (it == input.named_parameters.end()) {
+		return true;
+	}
+	if (it->second.IsNull()) {
+		throw BinderException("rp_histogram_stream: keep_cells must not be NULL");
+	}
+	return it->second.GetValue<bool>();
+}
+
 unique_ptr<FunctionData> Bind(ClientContext &context, TableFunctionBindInput &input, vector<LogicalType> &types,
                               vector<Identifier> &names) {
 	auto bind = make_uniq<StreamBind>();
@@ -89,6 +102,7 @@ unique_ptr<FunctionData> Bind(ClientContext &context, TableFunctionBindInput &in
 	} catch (const rp::Error &e) {
 		throw BinderException("rp_histogram_stream: %s", e.what());
 	}
+	bind->keep_cells = KeepCells(input);
 	types.push_back(HistogramLogicalType());
 	names.emplace_back("h");
 	return std::move(bind);
@@ -206,7 +220,11 @@ rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
 		return false;
 	};
 	try {
-		return rp::MakeHistogram(bind.paving, bind.params, std::move(cells), skipped, interrupted);
+		auto h = rp::MakeHistogram(bind.paving, bind.params, std::move(cells), skipped, interrupted);
+		if (!bind.keep_cells) {
+			h.DropCells();
+		}
+		return h;
 	} catch (const rp::InterruptedError &) {
 		throw InterruptException();
 	}
@@ -242,6 +260,7 @@ void RegisterStream(ExtensionLoader &loader) {
 	sig.GetParameter(3).SetName("D");
 	sig.AddKeywordOnly("priority", LogicalType::VARCHAR, Value("seb"));
 	sig.AddKeywordOnly("threshold", LogicalType::DOUBLE, Value(LogicalType::DOUBLE));
+	sig.AddKeywordOnly("keep_cells", LogicalType::BOOLEAN, Value::BOOLEAN(true));
 	loader.RegisterFunction(fun);
 }
 

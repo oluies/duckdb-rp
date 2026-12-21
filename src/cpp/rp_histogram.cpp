@@ -1,5 +1,6 @@
 // rp_histogram(x DOUBLE[], lo DOUBLE[], hi DOUBLE[], D INTEGER, priority VARCHAR := 'seb',
-//              threshold DOUBLE := NULL) -> histogram STRUCT (rp_struct.hpp). NULL threshold = the priority's default.
+//              threshold DOUBLE := NULL, keep_cells BOOLEAN := true) -> histogram STRUCT (rp_struct.hpp). NULL
+//              threshold = the priority's default. keep_cells := false returns cells NULL: the tree alone.
 //
 // C++ API (NOTES.md, Section 10): the C API has no parameter names or defaults for aggregates, no aggregate
 // bind (to fold lo, hi, D, priority and threshold once and reject bad ones before the scan), and no way to
@@ -23,21 +24,25 @@ namespace duckdb {
 namespace {
 
 struct HistBindData : public FunctionData {
-	HistBindData(rp::Paving paving_p, rp::Params params_p, uint64_t max_cells_p, ClientContext &context_p)
-	    : paving(std::move(paving_p)), params(params_p), max_cells(max_cells_p), context(context_p) {
+	HistBindData(rp::Paving paving_p, rp::Params params_p, uint64_t max_cells_p, bool keep_cells_p,
+	             ClientContext &context_p)
+	    : paving(std::move(paving_p)), params(params_p), max_cells(max_cells_p), keep_cells(keep_cells_p),
+	      context(context_p) {
 	}
 	unique_ptr<FunctionData> Copy() const override {
-		return make_uniq<HistBindData>(paving, params, max_cells, context);
+		return make_uniq<HistBindData>(paving, params, max_cells, keep_cells, context);
 	}
 	bool Equals(const FunctionData &other_p) const override {
 		auto &other = other_p.Cast<HistBindData>();
 		return paving.SameGeometry(other.paving) && params.priority == other.params.priority &&
-		       params.threshold == other.params.threshold && max_cells == other.max_cells;
+		       params.threshold == other.params.threshold && max_cells == other.max_cells &&
+		       keep_cells == other.keep_cells;
 	}
 
 	rp::Paving paving;
 	rp::Params params;
 	uint64_t max_cells;
+	bool keep_cells;
 	ClientContext &context;
 };
 
@@ -90,7 +95,8 @@ unique_ptr<FunctionData> Bind(BindAggregateFunctionInput &input) {
 		auto paving = rp::Paving::Make(lo.data(), hi.data(), int(lo.size()), depth);
 		auto params = BindParams(input);
 		auto &context = input.GetClientContext();
-		return make_uniq<HistBindData>(std::move(paving), params, MaxCells(context), context);
+		const bool keep_cells = input.GetNonNullConstant(6).GetValue<bool>();
+		return make_uniq<HistBindData>(std::move(paving), params, MaxCells(context), keep_cells, context);
 	} catch (const rp::Error &e) {
 		throw BinderException("rp_histogram: %s", e.what());
 	}
@@ -202,7 +208,11 @@ rp::Histogram Build(const HistBindData &bound, const rp::CellCounts &counts) {
 			                            "rp_histogram_stream, a smaller D, or raise rp_max_cells",
 			                            bound.max_cells);
 		}
-		return rp::MakeHistogram(bound.paving, bound.params, std::move(cells), counts.skipped, interrupted);
+		auto h = rp::MakeHistogram(bound.paving, bound.params, std::move(cells), counts.skipped, interrupted);
+		if (!bound.keep_cells) {
+			h.DropCells();
+		}
+		return h;
 	} catch (const rp::InterruptedError &) {
 		throw InterruptException();
 	} catch (const rp::Error &e) {
@@ -256,6 +266,7 @@ void RegisterHistogram(ExtensionLoader &loader) {
 	sig.GetParameter(3).SetName("D");
 	sig.AddParameter("priority", LogicalType::VARCHAR, Value("seb"));
 	sig.AddParameter("threshold", LogicalType::DOUBLE, Value(LogicalType::DOUBLE));
+	sig.AddParameter("keep_cells", LogicalType::BOOLEAN, Value::BOOLEAN(true));
 	loader.RegisterFunction(fun);
 }
 
