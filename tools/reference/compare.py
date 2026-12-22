@@ -1,10 +1,16 @@
-"""make compare_reference: rp against the SparksInTheDark reference (Scala/Spark) on a fixed data set.
+"""make compare_reference: rp against the Scala/Spark reference on a fixed data set.
 
 Checks out the reference at a pinned commit into build/reference (it is not part of this repository), runs
 tools/reference/Compare.scala there with sbt, runs rp on the same points, and compares:
 
   - the SEB leaves (label, count), exactly: reference quickToLabeled + mergeLeavesHistogram vs rp_histogram;
   - the coarsening paths for the SEB and SPC priorities: n_leaves exactly, loglik and LOO-CV to 1e-9 relative.
+
+RP_REFERENCE picks the reference: "sitd" (default), SparksInTheDark at c0a1837, the code the paper's examples
+ran; or "sdt", SparkDensityTree v0.2.0, the same code with the 2026 fixes (CHANGES-2026.md there). With "sdt" a
+third path is reported, the SEB path with the count alone as priority. v0.2.0 breaks ties between cherries left
+to right (fix 7), rp by the smaller label number (NOTES.md, Section 15), so that path is expected to differ; the
+difference is printed and does not fail the comparison.
 
 Usage: uv run --python 3.15 --with duckdb==2.0.1 python -I tools/reference/compare.py EXTENSION
 Needs git, sbt and a Java 17: JAVA_HOME_17, else JAVA_HOME, else Homebrew's openjdk@17.
@@ -22,9 +28,15 @@ from pathlib import Path
 import duckdb
 
 ROOT = Path(__file__).resolve().parents[2]
-WORK = ROOT / "build" / "reference"
-REPO = "https://github.com/gallenaxel/SparksInTheDark"
-COMMIT = "c0a1837379719b445de7d4bcde6f76e41123b8a6"
+REFERENCES = {
+    "sitd": ("https://github.com/gallenaxel/SparksInTheDark", "c0a1837379719b445de7d4bcde6f76e41123b8a6"),
+    "sdt": ("https://github.com/lamastex/SparkDensityTree", "81bd27c29dfb50b881a90455d45f4f023797f42e"),  # v0.2.0
+}
+REFERENCE = os.environ.get("RP_REFERENCE", "sitd")
+if REFERENCE not in REFERENCES:
+    sys.exit(f"RP_REFERENCE must be one of {', '.join(REFERENCES)}, not {REFERENCE!r}")
+REPO, COMMIT = REFERENCES[REFERENCE]
+WORK = ROOT / "build" / ("reference" if REFERENCE == "sitd" else f"reference-{REFERENCE}")
 HOMEBREW_JAVA_17 = "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
 JAVA_HOME = os.environ.get("JAVA_HOME_17") or os.environ.get("JAVA_HOME") or HOMEBREW_JAVA_17
 
@@ -79,6 +91,22 @@ def leaf_differences(ours: list[tuple[int, int]], ref: list[tuple[int, int]]) ->
     pairs = [f"leaf {k}: {o} vs reference {r}" for k, (o, r) in enumerate(zip(ours, ref)) if o != r]
     extra = [f"{len(ours)} leaves vs reference {len(ref)}"] if len(ours) != len(ref) else []
     return [*pairs[:5], *extra]
+
+
+def tie_report(ours: list[Step], ref: list[Step]) -> str:
+    """The count-only SEB path: how many steps differ from v0.2.0's, and the step LOO-CV picks on each."""
+    differing = len(compare_paths(ours, ref))
+
+    def pick(path: list[Step]) -> str:
+        k = min(range(len(path)), key=lambda i: (path[i].loocv, i))
+        return f"step {k} ({path[k].n_leaves} leaves)"
+
+    if not differing:
+        return "count-only SEB path: identical (no ties between cherries at different depths)"
+    return (
+        f"count-only SEB path: {differing} of {len(ref)} steps differ (ties: rp merges the smaller label, v0.2.0 "
+        f"the leftmost cherry); LOO-CV picks {pick(ours)} with rp's rule, {pick(ref)} with v0.2.0's"
+    )
 
 
 def read_reference_path(path: Path) -> list[Step]:
@@ -145,7 +173,7 @@ def run_rp(con: duckdb.DuckDBPyConnection) -> tuple[list[tuple[int, int]], dict[
         ).fetchall()
         return [Step(*row) for row in rows]
 
-    return leaves, {"seb": path("seb"), "spc": path("spc")}
+    return leaves, {"seb": path("seb"), "spc": path("spc"), "seb_plain": path("seb")}
 
 
 def main(extension: str) -> int:
@@ -169,11 +197,14 @@ def main(extension: str) -> int:
         for msg in compare_paths(ours_paths[p], read_reference_path(WORK / "out" / f"path_{p}.csv"))[:5]
     ]
     print(
-        f"compare_reference: {N} points, D = {DEPTH}, SEB limit {LIMIT}: {len(ref_leaves)} leaves; "
+        f"compare_reference ({REFERENCE} {COMMIT[:7]}): {N} points, D = {DEPTH}, SEB limit {LIMIT}: "
+        f"{len(ref_leaves)} leaves; "
         f"paths of {len(ours_paths['seb'])} and {len(ours_paths['spc'])} steps"
     )
     for p in problems:
         print(f"  MISMATCH {p}")
+    if REFERENCE == "sdt":  # at c0a1837 the count-only path's ties are left to the heap: not reported there
+        print(f"  NOTE {tie_report(ours_paths['seb_plain'], read_reference_path(WORK / 'out' / 'path_seb_plain.csv'))}")
     print("compare_reference:", "differs" if problems else "identical")
     return 1 if problems else 0
 
