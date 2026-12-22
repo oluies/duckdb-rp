@@ -119,6 +119,8 @@ jobs:
         env:
           RP_EXTENSION: ${{ github.workspace }}/linux/rp.duckdb_extension
         run: uvx marimo@0.25.2 export html --sandbox notebooks/rp_explained.py -o _site/notebook/index.html
+      - name: Download the ODDS datasets for the anomaly detection notebook
+        run: scripts/fetch_odds.sh notebooks/data/odds
       - name: Run and export the anomaly detection notebook
         env:
           RP_EXTENSION: ${{ github.workspace }}/linux/rp.duckdb_extension

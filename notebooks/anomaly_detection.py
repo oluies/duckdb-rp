@@ -246,7 +246,8 @@ def _(mo):
 
     The same data with more noise columns. rp uses depth 100, count threshold 10 and LOO-CV selection;
     k-means is fitted with k = 3 (the true number of clusters) and k = 20; Isolation Forest has 200 trees.
-    The whole notebook takes about half a minute on a laptop.
+    Without the ODDS datasets the whole notebook takes about half a minute on a laptop; with them, a minute or
+    two.
     """)
     return
 
@@ -448,6 +449,157 @@ def _(KINDS, N_TRAIN, PCS, by_dim, by_k, mo):
     discards; try a few values of $k$ on known or planted anomalies before relying on one.
     """),
     ])
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ## Real data: 14 ODDS datasets
+
+    The test data above is synthetic. This section runs the same methods on 14 datasets from
+    [ODDS](https://odds.cs.stonybrook.edu/), the Outlier Detection DataSets collection, in the form
+    [ADBench](https://github.com/Minqi824/ADBench) packages them: a matrix `X` and labels `y`, where 1 marks an
+    anomaly. They have 3 to 166 columns, 351 to 567,498 rows, and 0.03% to 36% anomalies.
+    `scripts/fetch_odds.sh` downloads them from a pinned ADBench commit and checks each file's SHA-256;
+    without them this section is skipped.
+
+    Each dataset is scored in two ways. **Unsupervised**: every method is fitted on all rows, anomalies
+    included, and scores the same rows, without the labels; this is ADBench's and ODDS's usual protocol.
+    **Clean training**: every method is fitted on 70% of the normal rows and scores the other 30% and all the
+    anomalies, which is how the recipe above uses rp; the AUC is the mean over three random splits. Columns
+    are min-max scaled with the training rows' range. rp on 5 principal components plus the reconstruction
+    error, as in the PCA section, is run for the datasets with more than 10 columns.
+    """)
+    return
+
+
+@app.cell
+def _(mo, np, os):
+    odds_dir = os.environ.get("RP_ODDS_DIR", "notebooks/data/odds")
+    ODDS = ["2_annthyroid", "6_cardio", "10_cover", "16_http", "18_Ionosphere", "23_mammography", "25_musk",
+            "27_PageBlocks", "30_satellite", "31_satimage-2", "32_shuttle", "34_smtp", "38_thyroid", "44_Wilt"]
+    odds_data = {}
+    if all(os.path.exists(f"{odds_dir}/{_f}.npz") for _f in ODDS):
+        for _f in ODDS:
+            with np.load(f"{odds_dir}/{_f}.npz", allow_pickle=False) as _z:
+                odds_data[_f.split("_", 1)[1]] = (_z["X"].astype(float), _z["y"].astype(int))
+        odds_note = mo.ui.table(
+            [{"dataset": k, "rows": len(X), "columns": X.shape[1], "anomalies": f"{y.mean():.2%}"}
+             for k, (X, y) in odds_data.items()], selection=None, page_size=20)
+    else:
+        odds_note = mo.md(f"The datasets are not in `{odds_dir}`, so this section is skipped. "
+                          "`scripts/fetch_odds.sh` downloads them, or set `RP_ODDS_DIR`.")
+    odds_note
+    return (odds_data,)
+
+
+@app.cell
+def _(IsolationForest, KMeans, PCA, anomaly_score, np, odds_data, rankdata, roc_auc_score, rp_density_scores):
+    def fit_and_score(T, S):
+        """Each method fitted on T and scoring S; T and S in the units of the data."""
+        lo, hi = T.min(0), T.max(0)
+        span = np.where(hi > lo, hi - lo, 1.0)  # a constant column becomes 0
+        Tu, Su = (T - lo) / span, (S - lo) / span
+        out = {"rp": anomaly_score(rp_density_scores(Tu, Su)[0])}
+        if T.shape[1] > 10:
+            pc = PCA(5, random_state=0).fit(Tu)
+            ztr, zte = pc.transform(Tu), pc.transform(Su)
+            zlo, zhi = ztr.min(0), ztr.max(0)
+            dens = rp_density_scores((ztr - zlo) / (zhi - zlo), (zte - zlo) / (zhi - zlo))[0]
+            resid = ((Su - pc.inverse_transform(zte)) ** 2).sum(1)
+            out["rp, 5 PCs + residual"] = np.maximum(rankdata(anomaly_score(dens)), rankdata(resid))
+        out["k-means k=20"] = KMeans(20, n_init=3, random_state=0).fit(Tu).transform(Su).min(1)
+        out["Isolation Forest"] = -IsolationForest(n_estimators=200, random_state=0).fit(Tu).score_samples(Su)
+        return out
+
+    def unsupervised(X, y):
+        return {m: roc_auc_score(y, s) for m, s in fit_and_score(X, X).items()}
+
+    def clean_training(X, y, splits=3):
+        res = []
+        for seed in range(splits):
+            normal_rows = np.random.default_rng(seed).permutation(np.flatnonzero(y == 0))
+            cut = int(0.7 * len(normal_rows))
+            test_rows = np.r_[normal_rows[cut:], np.flatnonzero(y == 1)]
+            res.append({m: roc_auc_score(y[test_rows], s)
+                        for m, s in fit_and_score(X[normal_rows[:cut]], X[test_rows]).items()})
+        return {m: float(np.mean([r[m] for r in res])) for m in res[0]}
+
+    odds_results = {name: {"unsupervised": unsupervised(X, y), "clean training": clean_training(X, y)}
+                    for name, (X, y) in odds_data.items()}
+    return (odds_results,)
+
+
+@app.cell
+def _(mo, np, odds_data, odds_results):
+    def odds_table(protocol):
+        methods = ["rp", "rp, 5 PCs + residual", "k-means k=20", "Isolation Forest"]
+        per = {name: r[protocol] for name, r in odds_results.items()}
+        rows = [{"dataset": name, "columns": odds_data[name][0].shape[1],
+                 **{m: round(a[m], 3) if m in a else "" for m in methods}} for name, a in per.items()]
+        common = ["rp", "k-means k=20", "Isolation Forest"]  # the methods run on every dataset
+        rows.append({"dataset": "mean", "columns": "", "rp, 5 PCs + residual": "",
+                     **{m: round(float(np.mean([a[m] for a in per.values()])), 3) for m in common}})
+        rows.append({"dataset": "best on", "columns": "", "rp, 5 PCs + residual": "",
+                     **{m: f"{sum(a[m] == max(a[c] for c in common) for a in per.values())} of {len(per)}"
+                        for m in common}})
+        return rows
+
+    if odds_results:
+        odds_view = mo.vstack([
+            mo.md("**ROC AUC, unsupervised (fitted on all rows)**"),
+            mo.ui.table(odds_table("unsupervised"), selection=None, page_size=20),
+            mo.md("**ROC AUC, clean training (fitted on 70% of the normal rows; mean of 3 splits)**"),
+            mo.ui.table(odds_table("clean training"), selection=None, page_size=20),
+        ])
+    else:
+        odds_view = mo.md("")
+    odds_view
+    return
+
+
+@app.cell
+def _(mo, np, odds_results):
+    if odds_results:
+        def mean_auc(protocol, method, names=None):
+            names = names or list(odds_results)
+            return float(np.mean([odds_results[n][protocol][method] for n in names]))
+
+        wide = [n for n, r in odds_results.items() if "rp, 5 PCs + residual" in r["unsupervised"]]
+        http = odds_results["http"]
+        assert http["unsupervised"]["rp"] < 0.2 and http["clean training"]["rp"] > 0.95, http
+        assert mean_auc("clean training", "rp") > mean_auc("unsupervised", "rp") + 0.15
+        assert mean_auc("unsupervised", "Isolation Forest") > mean_auc("unsupervised", "rp") + 0.1
+        assert abs(mean_auc("clean training", "rp") - mean_auc("clean training", "Isolation Forest")) < 0.05
+        assert mean_auc("unsupervised", "rp, 5 PCs + residual", wide) > mean_auc("unsupervised", "rp", wide) + 0.1
+        odds_text = mo.md(rf"""
+    On real data rp is not the best method in general. Fitted on all rows, it averages
+    {mean_auc("unsupervised", "rp"):.2f} against {mean_auc("unsupervised", "Isolation Forest"):.2f} for
+    Isolation Forest. A histogram counts whatever is in the training rows, and where the anomalies come in
+    groups of near or exact copies they form dense leaves of their own: the attacks in http are an example,
+    and rp scores them as the most normal rows there (AUC {http["unsupervised"]["rp"]:.3f}). Isolation Forest
+    builds each tree on a sample of 256 rows, so a group of copies is small in every tree and its points are
+    still separated from the rest after few splits.
+
+    Fitted on clean rows, rp's mean is {mean_auc("clean training", "rp"):.2f}, k-means'
+    {mean_auc("clean training", "k-means k=20"):.2f} and Isolation Forest's
+    {mean_auc("clean training", "Isolation Forest"):.2f}, and each method is the best on some of the datasets.
+    On http rp goes from {http["unsupervised"]["rp"]:.3f} to {http["clean training"]["rp"]:.3f}. For the
+    {len(wide)} datasets with more than 10 columns, 5 principal components and the reconstruction error raise
+    rp's mean from {mean_auc("unsupervised", "rp", wide):.2f} to
+    {mean_auc("unsupervised", "rp, 5 PCs + residual", wide):.2f} unsupervised, and from
+    {mean_auc("clean training", "rp", wide):.2f} to {mean_auc("clean training", "rp, 5 PCs + residual", wide):.2f}
+    with clean training.
+
+    So the recipe's first step matters: fit on rows known to be normal. When those are not available,
+    Isolation Forest is the safer choice on these datasets. rp's reasons to be used are the ones in the rest
+    of this notebook and the docs: it runs in SQL over data of any size, its models merge exactly across
+    partitions, and its densities can be read and checked leaf by leaf.
+    """)
+    else:
+        odds_text = mo.md("")
+    odds_text
     return
 
 

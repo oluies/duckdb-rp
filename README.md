@@ -62,7 +62,8 @@ Three [marimo](https://marimo.io) notebooks in `notebooks/` run against the buil
 (`make notebook`), and the docs site publishes it.
 
 `anomaly_detection.py` scores rows by their rp density and compares that with k-means and Isolation Forest from 2
-to 50 dimensions, and with PCA first; its assertions check the main results (`make anomaly`, in CI, and on the
+to 50 dimensions, with PCA first, and on 14 ODDS datasets (`make odds_data` downloads them); its assertions check
+the main results (`make anomaly`, in CI without the ODDS datasets, and on the
 [docs site](https://oluies.github.io/duckdb-rp/anomaly-detection/)).
 
 `sparkdensitytree_examples.py` runs the [SparkDensityTree-examples](https://github.com/lamastex/SparkDensityTree-examples/tree/main/notebooks)

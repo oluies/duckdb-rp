@@ -9,14 +9,19 @@ An rp histogram is a density estimate, so a row in a low-density leaf is a rare 
 you trust, choose its size with `rp_select`, and score rows with `rp_density`: the lower the density, the more
 anomalous the row. A point outside the histogram's box gets density 0.
 
-A [marimo](https://marimo.io) notebook runs this recipe and compares it with k-means and Isolation Forest from 2
-to 50 dimensions: [**the notebook, rendered**](https://oluies.github.io/duckdb-rp/anomaly/) (static), or run it
+A [marimo](https://marimo.io) notebook runs this recipe and compares it with k-means and Isolation Forest, on
+synthetic data from 2 to 50 dimensions and on 14 ODDS datasets: [**the notebook, rendered**](https://oluies.github.io/duckdb-rp/anomaly/) (static), or run it
 yourself:
 
 ```sh
 GEN=ninja make release
+make odds_data    # the ODDS datasets; without them the real-data section is skipped
 RP_EXTENSION=$PWD/build/release/extension/rp/rp.duckdb_extension uvx marimo edit --sandbox notebooks/anomaly_detection.py
 ```
+
+On the real datasets rp is not better than Isolation Forest: it is as good on average when it is fitted on clean
+rows, and clearly worse when the anomalies are in the rows it is fitted on. The section
+[Real data](#real-data-14-odds-datasets) has the numbers.
 
 ## The recipe
 
@@ -48,12 +53,13 @@ units gets most of the splits. To score new rows, scale them with the same `box`
 range then lies outside the unit cube and gets density 0. To use `-ln(density)` as a score, treat density 0 as
 the highest score. A threshold at a low percentile of the training rows' densities turns the score into a flag.
 
-## How it compares
+## Synthetic data
 
-The notebook's test data has its structure in two columns: a ring, a tight blob and a wide blob. The other
+The notebook's synthetic data has its structure in two columns: a ring, a tight blob and a wide blob. The other
 columns are noise. It has three kinds of planted anomaly: points in the hole of the ring, points just outside
 the tight blob, and ordinary points with one noise column moved to an extreme value. The data is synthetic with
-one seed, so the results show how the methods behave on these shapes; they do not rank the methods on real data.
+one seed, and its shapes were chosen to show what a density estimate can do that a distance to a centroid
+cannot, so the results show how the methods behave on these shapes; they do not rank the methods on real data.
 ROC AUC over all three kinds, with 200,000 training points (1 is perfect, 0.5 is chance):
 
 | dimensions | rp | k-means, k = 3 | k-means, k = 20 | Isolation Forest |
@@ -112,3 +118,45 @@ FROM c;
 
 The notebook checks this query against scikit-learn. Scale `z` into the unit cube with the training range and
 fit rp on it as in the recipe.
+
+## Real data: 14 ODDS datasets
+
+The notebook also runs on 14 datasets from [ODDS](https://odds.cs.stonybrook.edu/), as
+[ADBench](https://github.com/Minqi824/ADBench) packages them, with 3 to 166 columns and 351 to 567,498 rows.
+`make odds_data` downloads them from a pinned ADBench commit and checks each file's SHA-256. Each dataset is
+scored in two ways. Unsupervised, the usual protocol for these datasets, fits every method on all rows,
+anomalies included, and scores the same rows. Clean training fits on 70% of the normal rows and scores the rest
+and all the anomalies, which is how the recipe uses rp; its AUC is the mean of three random splits. ROC AUC, the
+best of the three methods in bold:
+
+| dataset | columns | rp | k-means, k = 20 | Isolation Forest | rp, clean | k-means, clean | Isolation Forest, clean |
+|---|---|---|---|---|---|---|---|
+| annthyroid | 6 | 0.66 | 0.66 | **0.82** | 0.84 | 0.80 | **0.92** |
+| cardio | 21 | 0.65 | 0.75 | **0.94** | 0.91 | 0.96 | **0.96** |
+| cover | 10 | 0.73 | **0.92** | 0.88 | 0.96 | **0.97** | 0.87 |
+| http | 3 | 0.05 | 0.09 | **1.00** | 0.99 | **1.00** | 0.99 |
+| Ionosphere | 32 | 0.80 | **0.89** | 0.84 | 0.91 | **0.98** | 0.92 |
+| mammography | 6 | 0.85 | 0.79 | **0.86** | **0.88** | 0.87 | 0.88 |
+| musk | 166 | 0.89 | 0.78 | **1.00** | 0.96 | **1.00** | 0.97 |
+| PageBlocks | 10 | 0.79 | 0.80 | **0.90** | 0.91 | **0.95** | 0.92 |
+| satellite | 36 | 0.47 | 0.65 | **0.67** | 0.83 | **0.86** | 0.80 |
+| satimage-2 | 36 | 0.43 | 0.85 | **0.99** | 0.96 | **1.00** | 0.99 |
+| shuttle | 9 | 0.65 | 0.54 | **1.00** | 0.99 | 0.99 | **1.00** |
+| smtp | 3 | **0.94** | 0.89 | 0.90 | **0.93** | 0.86 | 0.90 |
+| thyroid | 6 | 0.91 | 0.91 | **0.98** | 0.95 | 0.97 | **0.99** |
+| Wilt | 5 | **0.47** | 0.37 | 0.45 | **0.55** | 0.41 | 0.51 |
+| **mean** | | 0.66 | 0.71 | **0.87** | 0.90 | 0.90 | 0.90 |
+
+Fitted on all rows, rp is the weakest of the three. A histogram counts whatever is in the rows it is fitted on,
+and where the anomalies come in groups of near or exact copies they form dense leaves of their own. In http the
+attacks are such a group, and rp scores them as the most normal rows (AUC 0.05). Isolation Forest builds each
+tree on a sample of 256 rows, so a group of copies is small in every tree.
+
+Fitted on clean rows, the three methods have the same mean, and each is the best on some datasets. rp goes from
+0.05 to 0.99 on http. On the five datasets with more than 10 columns, 5 principal components and the
+reconstruction error, as in the PCA section, raise rp's mean from 0.65 to 0.84 unsupervised and from 0.92 to 0.93
+with clean training.
+
+So fit on rows known to be normal. When there are none, Isolation Forest is the safer choice on these datasets.
+rp's reasons to be used are elsewhere: it runs in SQL over data of any size, its models merge exactly across
+partitions, and its densities can be read and checked leaf by leaf.

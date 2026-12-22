@@ -17,6 +17,7 @@ sidebar_position: 7
 | `make compare_reference` | rp against the SparksInTheDark reference (Spark), exact |
 | `make notebook` | runs the marimo notebook against the build and exports HTML |
 | `make anomaly` | runs the anomaly detection notebook against the build and exports HTML |
+| `make odds_data` | downloads the 14 ODDS datasets for the anomaly notebook's real-data section |
 
 Layers: `src/core` is the algorithm, C++17 without DuckDB headers. `src/functions` registers on DuckDB's stable
 C API. `src/cpp` holds the C++ entry point and the functions that need the C++ API (named parameters, aggregate
