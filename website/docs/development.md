@@ -1,6 +1,6 @@
 ---
 title: Development
-sidebar_position: 6
+sidebar_position: 7
 ---
 
 # Development
@@ -16,6 +16,7 @@ sidebar_position: 6
 | `make crap` | CRAP < 10 for every C++ function, complexity from lizard times coverage from clang |
 | `make compare_reference` | rp against the SparksInTheDark reference (Spark), exact |
 | `make notebook` | runs the marimo notebook against the build and exports HTML |
+| `make anomaly` | runs the anomaly detection notebook against the build and exports HTML |
 
 Layers: `src/core` is the algorithm, C++17 without DuckDB headers. `src/functions` registers on DuckDB's stable
 C API. `src/cpp` holds the C++ entry point and the functions that need the C++ API (named parameters, aggregate

@@ -52,6 +52,7 @@ help:
 	@echo "make test_interrupt   - rp_histogram, rp_select, rp_histogram_stream stop on con.interrupt() (uv, Python 3.15)"
 	@echo "make test_leaks       - no memory leaks in the extension (LeakSanitizer on Linux, leaks on macOS)"
 	@echo "make notebook         - the marimo notebook against this build, exported to build/notebook/index.html"
+	@echo "make anomaly          - the anomaly detection notebook against this build, to build/anomaly/index.html"
 	@echo "make compare_reference - against the SparksInTheDark reference (sbt, Spark, Java 17; manual)"
 	@echo "make examples         - the SparkDensityTree-examples notebooks on rp, to build/examples/index.html (manual)"
 	@echo "make examples_fullsize - uniform-mde (1e8) and three 1 TB examples at full size, ~1 h 15 min (manual)"
@@ -82,6 +83,13 @@ NOTEBOOK_HTML ?= build/notebook/index.html
 .PHONY: notebook
 notebook: release
 	RP_EXTENSION=$(PROJ_DIR)$(EXTENSION_BINARY) uvx marimo@0.25.2 export html --sandbox notebooks/rp_explained.py -o $(NOTEBOOK_HTML)
+
+# Anomaly detection with rp against k-means and Isolation Forest, 2 to 50 dimensions and with PCA
+# (notebooks/anomaly_detection.py); its assertions check the main results. CI runs it; pages.yml publishes it.
+ANOMALY_HTML ?= build/anomaly/index.html
+.PHONY: anomaly
+anomaly: release
+	RP_EXTENSION=$(PROJ_DIR)$(EXTENSION_BINARY) uvx marimo@0.25.2 export html --sandbox notebooks/anomaly_detection.py -o $(ANOMALY_HTML)
 
 # The SparkDensityTree-examples notebooks run on rp, next to their published results
 # (notebooks/sparkdensitytree_examples.py). 10^7 points per example; RP_EXAMPLES_N=1000000 is quicker.
