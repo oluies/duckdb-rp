@@ -97,7 +97,7 @@ runs' depths (20 and 23), and in flat tables merged in parallel at uniform-mde's
 | Uniform2D-1TB: finest histogram | 524,288 leaves | 524,288 leaves |
 | Uniform2D-1TB: MDE | 16 to 28 leaves in the last step (L1 2.2·10⁻⁵) | 19 leaves (L1 1.1·10⁻⁵) |
 | 2D-LineMixtures-1TB: finest histogram | 623,746 leaves | 623,728 leaves |
-| 2D-LineMixtures-1TB: MDE | 588,472 to 588,488 leaves in the last step | 588,476 leaves (L1 0.0062) |
+| 2D-LineMixtures-1TB: MDE | 588,472 to 588,488 leaves in the last step | 588,478 leaves (L1 0.0062) |
 
 In Uniform2D-1TB, rp's MDE visits the same candidate sizes as the reference's `getMDE` at all eight steps of
 its zoom, from 524,288 to 2 leaves down to 28 to 16. In 2D-LineMixtures-1TB the finest trees differ by 18 leaves
@@ -128,7 +128,8 @@ has a depth-D cell of its own, and the number of distinct cells is what decides 
 covers generating the data, LOO-CV and the L1 errors; the notebook prints the time of every stage. The whole
 notebook takes 2.8 minutes.
 
-The full-size runs, on the same machine:
+The full-size runs, on the same machine, with cells (recorded 2026-12-19; the results file now holds a later run
+without cells, whose numbers follow the table):
 
 | run | points (training + validation) | finest histogram | total | peak memory |
 |---|---|---|---|---|

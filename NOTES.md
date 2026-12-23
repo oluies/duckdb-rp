@@ -142,8 +142,10 @@ Reference `Histogram.backtrackWithNodes` (Histogram.scala:85-118):
   the leaf count does not change.
 - The queue is `PriorityQueue(start)(ord.reverse.on(_._1))`: a max-heap on the reversed order, so the
   **minimum** priority is dequeued first. Ties are left to heap order in the reference. The tests use
-  `(priority, lab.lab)` tuples for determinism (test:766). **We break ties by (priority, label)
-  ascending**: the smallest label is merged first, as with that tuple order.
+  `(priority, lab.lab)` tuples for determinism (test:766). **We break ties left to right** (since
+  2026-12-23; before, by the smaller label): among cherries of equal priority the one whose leftmost depth-D
+  cell, `label << (D - depth)`, is least is merged first, and on equal starts the ancestor. This is
+  SparkDensityTree v0.2.0's `cherryMergeOrder` (Section 15).
 - After a merge at p, `mergeSubtreeCheckCherry` checks whether p's parent is now a cherry and, if so,
   pushes it.
 - The path ends at the root (test:493 `last.counts.truncation.leaves === Vector(rootLabel)`), and every
@@ -297,7 +299,7 @@ targets, the CRAP gate) and none of its numerics. Deviations are recorded here a
   holds a leaf never changes, so a static binary search over the original leaves answers it.
 
   Path semantics (NOTES.md, Section 5): step 0 is the histogram, each step merges the cherry of least
-  priority ((priority, label) ascending), and the last step is the root. `n_leaves` counts non-empty leaves
+  priority (ties to the leftmost cherry, Section 15), and the last step is the root. `n_leaves` counts non-empty leaves
   and is non-increasing; it does not drop on a lone-leaf merge. `penalty = n_leaves / tau` (Decisions 3);
   the reference's constant `log(e^{1/tau} - 1)` is left out because it does not move the argmax.
   `loocv_score` is NULL when n < 2. `rp_select` takes the least `loocv_score`, or the greatest
@@ -434,11 +436,11 @@ D = 16, SEB limit 10:
 | | reference | rp | result |
 |---|---|---|---|
 | leaves | `quickToLabeled` + `mergeLeavesHistogram` | `rp_histogram(..., threshold := 10)` | 452 leaves, labels and counts identical |
-| SEB path | `backtrackWithNodes`, priority `(count, label)` | `rp_coarsening_path` | 454 steps: `n_leaves` identical, `logLik` / `looL2ErrorApprox` within 1e-9 relative (1e-12 of the path's scale near 0) |
-| SPC path | priority `((1 - c/n) v, label)` | the same histogram with `priority := 'spc'` | 454 steps, identical as above |
+| SEB path | `backtrackWithNodes`, priority `(count, start, label)` | `rp_coarsening_path` | 454 steps: `n_leaves` identical, `logLik` / `looL2ErrorApprox` within 1e-9 relative (1e-12 of the path's scale near 0) |
+| SPC path | priority `((1 - c/n) v, start, label)` | the same histogram with `priority := 'spc'` | 454 steps, identical as above |
 
 So these match the maintained reference exactly: the labels, the midpoint convention (`>= mid` right), the
-first-widest split rule, the SEB leaves, the cherry rule, the merge order with ties by label, and the
+first-widest split rule, the SEB leaves, the cherry rule, the merge order with its tie rule (Section 15), and the
 log-likelihood and LOO-CV formulas. (`mergeLeavesHistogram`'s "maximal subtree" widening gives the same leaves
 as the top-down build for SEB. A top-down leaf's parent always has a non-empty other child, so the widening
 stops at the leaf.)
@@ -476,15 +478,28 @@ Run on 2026-12-22: against `c0a1837` and against v0.2.0 the leaves (452) and bot
 identical. The fixes do not change anything rp was checked against.
 
 **Ties between cherries.** Fix 7 makes the reference's own tie rule (priority alone, as `getMDE` and the
-examples use it) the leftmost cherry first, in `leftRightOrd`. rp breaks ties by the smaller label number
-(Section 5), which is what `Compare.scala` passes in the priority. The two agree for cherries at the same depth
-and disagree across depths: of cherries 3 (the right half) and 4 (the leftmost quarter), rp merges 3 and v0.2.0
-merges 4. Both make each merge a function of the current histogram, which is condition (T). With the count alone
-as priority, SEB ties are common: against v0.2.0, 303 of the 454 steps of the count-only SEB path differ, and
-LOO-CV picks step 364 (90 leaves) with rp's rule and step 363 (91 leaves) with v0.2.0's. The comparison prints
-this as a note. Matching v0.2.0 would mean breaking ties by left-to-right position, for example by
+examples use it) the leftmost cherry first, in `leftRightOrd`. Until 2026-12-23 rp broke ties by the smaller
+label number (Section 5), which is what `Compare.scala` passed in the priority. The two rules agree for cherries
+at the same depth and disagree across depths: of cherries 3 (the right half) and 4 (the leftmost quarter), the
+old rule merged 3 and v0.2.0 merges 4. Both make each merge a function of the current histogram, which is
+condition (T). With the count alone as priority, SEB ties are common: against v0.2.0, 303 of the 454 steps of
+the count-only SEB path differed, and LOO-CV picked step 364 (90 leaves) with the old rule and step 363 (91
+leaves) with v0.2.0's. Matching v0.2.0 means breaking ties by left-to-right position, for example by
 `label << (D - depth(label))`, the leftmost depth-D cell under the cherry, which is distinct for disjoint
-cherries. That changes rp's paths wherever counts tie: open, not decided.
+cherries.
+
+Decided 2026-12-23: rp breaks ties left to right, as v0.2.0 does (`Candidate` in `src/core/rp_coarsen.cpp`:
+priority, then the leftmost depth-D cell, then the label, which puts an ancestor before its descendant as the
+fixed `leftRightOrd` does; the two never compete, since an ancestor of a cherry is not a cherry). `Compare.scala`
+passes the same key in its two priorities, so `c0a1837`, whose queue orders by priority alone, follows the same
+rule; against v0.2.0 the count-only SEB path is compared too, and all three paths are identical.
+`test/sql/rp_coarsen.test` has a case the old rule fails: cherries 4 and 3 tied at count 2. rp's paths change
+wherever counts tie: on 10^7 points with about 1.4 million leaves, LOO-CV now picks 10,393 leaves instead of
+10,500 (d = 2) and 471,478 instead of 458,499 (d = 10). The examples notebook orders the MDE candidates with
+its own heap (`merge_ranks`), which follows the same rule and was checked against `rp_coarsening_path` at every
+step (1D to 3D, 4,352 to 10,542 steps; the old rule differed at most of them). Rerun at full size: the six
+uniform runs give the same MDE and LOO-CV trees and the same MDE traces; 2D-LineMixtures-1TB's MDE is 588,478
+leaves instead of 588,476 and its LOO-CV 598,004 instead of 598,002, with the same L1 errors to three digits.
 
 **The SparkDensityTree-examples results.** The published notebooks ran `getMDE` with the code before these fixes.
 Fixes 1 and 8 (collation) and 7 (the candidates of one MDE round need not lie on one path) can change the

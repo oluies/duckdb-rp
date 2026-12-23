@@ -19,7 +19,8 @@ struct PathStep {
 };
 
 //! The path from h's leaves to the root: repeatedly merges the cherry (a parent all of whose current leaves are
-//! its children) of least priority, (priority, label) ascending; priority is SEB: count, SPC: (1 - c/n) 2^-depth.
+//! its children) of least priority, ties to the leftmost (its leftmost depth-D cell, then its label; NOTES.md
+//! Section 15); priority is SEB: count, SPC: (1 - c/n) 2^-depth.
 //! Step 0 is h itself; the last step is the root alone. Interrupted is asked once per merge.
 std::vector<PathStep> CoarseningPath(const Histogram &h, double tau, const Interrupted &interrupted = nullptr);
 

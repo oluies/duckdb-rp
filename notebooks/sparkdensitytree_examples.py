@@ -71,7 +71,8 @@ def _(mo):
     ## How the MDE is done
 
     **Candidates.** The reference backtracks the finest histogram one merge at a time, always merging the
-    cherry of smallest (count, label), and takes $k$ states `stepSize` merges apart (`spacedBacktrack`).
+    cherry of smallest count, ties to the leftmost (SparkDensityTree v0.2.0's rule), and takes $k$ states
+    `stepSize` merges apart (`spacedBacktrack`).
     `rp_coarsening_path` merges in the same order, and `make compare_reference` checks that its path equals
     the reference's. Here, each internal node of the finest tree gets its merge rank $r$ in that order. A node
     is then a leaf of the state after $s$ merges exactly when
@@ -223,27 +224,34 @@ def _(dataclass, heapq, math, np, pa, time):
         con.execute(f"CREATE OR REPLACE TABLE {name} AS SELECT x::DOUBLE[] AS x FROM tbl")
 
     def merge_ranks(labels, cnt, finest_leaf):
-        """The backtracking order: repeatedly merge the cherry of smallest (count, label), as rp_coarsening_path
-        and the reference do. A node can merge once its internal children have. Returns each node's rank (the
+        """The backtracking order: repeatedly merge the cherry of smallest count, ties to the leftmost (the
+        least leftmost depth-D cell, then the ancestor), as rp_coarsening_path and SparkDensityTree v0.2.0 do
+        (NOTES.md, Section 15). A node can merge once its internal children have. Returns each node's rank (the
         finest leaves get -1)."""
         index = {label: i for i, label in enumerate(labels)}
+        deepest = max(label.bit_length() for label in labels)  # any common depth gives the same order as D
+
+        def key(i):
+            label = labels[i]
+            return int(cnt[i]), label << (deepest - label.bit_length()), label
+
         pending = np.zeros(len(labels), dtype=np.int64)
         for label, leaf in zip(labels, finest_leaf):
             if not leaf and label > 1:
                 pending[index[label >> 1]] += 1
-        heap = [(int(cnt[i]), labels[i]) for i in range(len(labels)) if not finest_leaf[i] and pending[i] == 0]
+        heap = [key(i) for i in range(len(labels)) if not finest_leaf[i] and pending[i] == 0]
         heapq.heapify(heap)
         rank = np.full(len(labels), -1, dtype=np.int64)
         r = 0
         while heap:
-            _, label = heapq.heappop(heap)
+            *_, label = heapq.heappop(heap)
             rank[index[label]] = r
             r += 1
             if label > 1:
                 p = index[label >> 1]
                 pending[p] -= 1
                 if pending[p] == 0:
-                    heapq.heappush(heap, (int(cnt[p]), labels[p]))
+                    heapq.heappush(heap, key(p))
         return rank
 
     def finest_nodes(con, prof):
@@ -928,7 +936,13 @@ def _(json, mo):
           f"\n\nrp's times on one machine ({next(iter(_res.values()))['machine']}, "
           f"{next(iter(_res.values()))['threads']} threads). For comparison, `getMDE` alone took 161 s "
           "(Uniform10D-1TB), 965 s (Uniform2D-1TB) and 2,070 s (2D-LineMixtures-1TB) on the notebooks' Databricks cluster, after the data had "
-          "been labelled.")
+          "been labelled."
+          + ("" if all(_r.get("keep_cells", True) for _r in _res.values()) else
+             " These runs built the training histograms without cells (`--no-cells`, `keep_cells := false`), which "
+             "gives the same trees with less memory; the README's table has the times and memory of the runs with "
+             "cells. Without cells the 1 TB runs skip the check of the path against rp's tree at twice the count "
+             "limit; the merge order used here was checked against `rp_coarsening_path` step by step instead "
+             "(NOTES.md, Section 15)."))
     return
 
 

@@ -139,8 +139,8 @@ void TestCoarsenHand() {
 	CHECK(rp::ParseSelectMethod("PENALIZED") == rp::SelectMethod::PENALISED);
 	CHECK_THROWS(rp::ParseSelectMethod("mde"));
 	CHECK_THROWS(rp::CoarseningPath(h, 0));
-	// SPC priorities: 4: (1 - 2/4)/4 = .125, then 2: (1 - 3/4)/2 = .125 -> tie on priority, smaller label (2) is
-	// not yet a cherry, so 4 then 2 then the root
+	// SPC priorities: 4: (1 - 2/4)/4 = .125, then 2: (1 - 3/4)/2 = .125 -> a tie on priority, but 2 is not a
+	// cherry until 4 is merged, so 4 then 2 then the root
 	auto spc = rp::CoarseningPath(Four(P(Priority::SPC, 0.3)), 1.0);
 	CHECK(spc.back().n_leaves == 1 && spc.back().merged == Label::Root());
 }

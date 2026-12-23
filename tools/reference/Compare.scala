@@ -6,11 +6,13 @@
 //
 // Writes, one value per line:
 //   leaves.csv      label,count of mergeLeavesHistogram(quickToLabeled(points, depth), countLimit)   (SEB)
-//   path_seb.csv    step,merged,n_leaves,loglik,loocv along backtrackWithNodes, priority (count, label)
-//   path_spc.csv    the same with priority ((1 - c/n) v, label)
+//   path_seb.csv    step,merged,n_leaves,loglik,loocv along backtrackWithNodes, priority (count, start, label)
+//   path_spc.csv    the same with priority ((1 - c/n) v, start, label)
 //   path_seb_plain.csv  the SEB path with the count alone as priority: ties are left to the reference's queue,
 //                   by heap layout at c0a1837 and left to right from v0.2.0 on (CHANGES-2026.md, fix 7)
-// Ties are broken by label, as in the reference's own tests (ScalaDensityTest: prio = (..., lab.lab)).
+// start = label << (depth - its depth), the cherry's leftmost depth-D cell: ties go to the leftmost cherry, and on
+// equal starts to the ancestor, which is v0.2.0's own rule (cherryMergeOrder), passed in the priority so that the
+// tie rule is the same at c0a1837, whose queue orders by priority alone.
 package co.wiklund.disthist
 
 import java.io.{File, PrintWriter}
@@ -54,8 +56,10 @@ object Compare {
     val h = mergeLeavesHistogram(tree, sorted, limitS.toLong, 0)
     write(s"$outdir/leaves.csv")(h.counts.toIterable.iterator.map { case (l, c) => s"${l.lab},$c" })
     val n = h.totalCount
-    write(s"$outdir/path_seb.csv")(path(h, (l: NodeLabel, c: Count, v: Volume) => (c, l.lab)))
-    write(s"$outdir/path_spc.csv")(path(h, (l: NodeLabel, c: Count, v: Volume) => ((1 - (1.0 * c) / n) * v, l.lab)))
+    val depth = depthS.toInt
+    def start(l: NodeLabel): BigInt = l.lab << (depth - l.depth)
+    write(s"$outdir/path_seb.csv")(path(h, (l: NodeLabel, c: Count, v: Volume) => (c, start(l), l.lab)))
+    write(s"$outdir/path_spc.csv")(path(h, (l: NodeLabel, c: Count, v: Volume) => ((1 - (1.0 * c) / n) * v, start(l), l.lab)))
     write(s"$outdir/path_seb_plain.csv")(path(h, (l: NodeLabel, c: Count, v: Volume) => c))
     spark.stop()
   }
