@@ -14,7 +14,7 @@ sidebar_position: 6
 | `make test_interrupt` | `rp_histogram`, `rp_select`, `rp_histogram_stream` stop on `con.interrupt()` |
 | `make test_leaks` | no memory leaks over every function, its errors and an interrupted stream (LeakSanitizer on Linux, `leaks` on macOS) |
 | `make crap` | CRAP < 10 for every C++ function, complexity from lizard times coverage from clang |
-| `make compare_reference` | rp against the SparksInTheDark reference (Spark), exact |
+| `make compare_reference` | rp against the SparksInTheDark reference (Spark), exact; `RP_REFERENCE=sdt` against SparkDensityTree v0.2.0 |
 | `make notebook` | runs the marimo notebook against the build and exports HTML |
 
 Layers: `src/core` is the algorithm, C++17 without DuckDB headers. `src/functions` registers on DuckDB's stable
