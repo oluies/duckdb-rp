@@ -55,6 +55,8 @@ jobs:
       - run: GEN=ninja make test_leaks
       # The marimo notebook asserts every formula against this build; a failing cell fails the export.
       - run: GEN=ninja make notebook
+      # rp against SparkDensityTree v0.2.0's shared test vectors (three small JSON files, pinned and checksummed)
+      - run: GEN=ninja make vectors
       # The anomaly detection notebook: its assertions check rp's results against k-means and Isolation Forest.
       - run: GEN=ninja make anomaly
 

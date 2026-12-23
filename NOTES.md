@@ -505,3 +505,52 @@ leaves instead of 588,476 and its LOO-CV 598,004 instead of 598,002, with the sa
 Fixes 1 and 8 (collation) and 7 (the candidates of one MDE round need not lie on one path) can change the
 estimate they chose, above all on sparse or line-concentrated data. The examples notebook's MDE choices for rp
 are compared with those published choices, so a disagreement there is not by itself a defect of rp.
+
+## 17. The shared test vectors of SparkDensityTree v0.2.0 (`make vectors`)
+
+SparkDensityTree v0.2.0 keeps JSON test vectors in `src/test/resources/l1mde/vectors` that its Scala library, its
+Haskell reference and the Lean library ProveDog (whose `vectorwriter` writes them) must match byte for byte. They
+use exact numbers: dyadics `m 2^k`, never floats. Of the twelve sets, three describe something rp computes;
+`scripts/fetch_vectors.sh` downloads those three at the v0.2.0 commit, SHA-256 checked, and
+`tools/vectors/check.py` runs rp on them (CI runs `make vectors` in the notebook job).
+
+| set | kinds | in rp |
+|---|---|---|
+| `L0/label` | the heap code of a point's depth-D cell on an exact root box | `rp_cell(x, lo, hi, D)` |
+| `L1/thresholds` | `sStar` (the leaves of the threshold paving of a depth-D count table with a count limit), `thresholdPaving` (its split nodes) | `rp_histogram`'s SEB tree, `threshold :=` the limit |
+| `L1/merge` | `thresholdLeaves`, the same tree's leaves with their counts | the same |
+
+The tree sets give labels and counts, no points. A label names a node of the binary tree, the same in any
+dimension, so each count becomes points at the centre of its depth-D cell of [0, 1] and rp builds the tree. Their
+leaves include empty cells, rp keeps only non-empty ones (Section 4), so rp's leaves are compared with the non-empty
+ones; the split nodes are the same set in both. Left out: the cases with table entries off depth D (2) and walks
+whose atoms lie at several depths (14), which have no rp counterpart, and every other set: v0.2.0's exact number
+system, root boxes from a hull, the partitioned merge walk, the splitting queue with a leaf cap, collation.
+
+Results (2026-12-23):
+
+| | agree | not compared | as expected otherwise | disagree |
+|---|---|---|---|---|
+| `L0/label`, 273 cases | 214 | 0 | 54 on the upper face; 5 below double resolution | 0 |
+| trees, 64 cases | 48 | 16 | | 0 |
+
+With the count limit off by one the checker fails (18 tree cases), so it does test the trees.
+
+**The upper face.** v0.2.0's root box is half-open, `[lo, hi)`; rp's is closed (Decisions 1: "The root box is
+closed `[lo, hi]`"). A point on an upper face is `NotInRoot` there and has a label in rp. 54 cases; a convention, not a
+defect.
+
+**Labels below double resolution.** rp computes each midpoint as `(lo + hi) / 2` in doubles, as the paper's
+reference did (`quickToLabeled`, Section 11). v0.2.0 computes labels exactly ("no floating-point rounding deciding a
+label"). They agree until a cell is narrower than the spacing of doubles around its coordinates: the exact midpoint
+is then not a double, it rounds, and a point on the cell's lower edge goes right in rp where the exact rule sends it
+left, and stays there at every later depth. In the vectors: four points of [0, 1] at depth 100, where rp leaves the
+exact label at depth 53 or 54, and a box of width 2^-1074, where it does at depth 0. The checker lists these apart,
+with the depth where the two part.
+
+In use this needs a cell finer than the data's own resolution: in one dimension, D past about 53 for points in
+[0.5, 1). The uniform-mde examples (D = 54) reach it at their last level. There rp's cell need not contain the point
+exactly, though every point of one double value still lands in one cell, so counts, trees and densities stay
+consistent within rp and with the old reference. Exact labels in rp would compare x with the midpoint exactly once
+it is not a double (v0.2.0's Lem-CellIndex: the index `floor((x - lo) 2^P / w)` in integers); the labels would then
+change only below double resolution. Open: not decided.
