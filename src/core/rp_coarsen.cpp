@@ -50,11 +50,19 @@ double Priority(const Params &params, uint64_t count, uint64_t n, int depth) {
 	return (1.0 - double(count) / double(n)) * std::ldexp(1.0, -depth);
 }
 
+//! A cherry in the queue. Ties of priority go to the leftmost cherry, as in SparkDensityTree v0.2.0
+//! (cherryMergeOrder, CHANGES-2026.md fix 7): start is the cherry's leftmost depth-D cell, distinct for disjoint
+//! cherries, and on equal starts (an ancestor and its descendant) the ancestor, with the smaller label, comes
+//! first, as in its leftRightOrd (fix 3). NOTES.md, Section 15.
 struct Candidate {
 	double priority;
+	Label start;
 	Label label;
 	bool operator>(const Candidate &o) const {
-		return priority != o.priority ? priority > o.priority : o.label < label;
+		if (priority != o.priority) {
+			return priority > o.priority;
+		}
+		return start != o.start ? o.start < start : o.label < label;
 	}
 };
 
@@ -175,7 +183,7 @@ private:
 		}
 		uint64_t count = 0;
 		if (ChildCount(p.Child(0), count) && ChildCount(p.Child(1), count)) {
-			Push(Candidate {Priority(h_.params, count, h_.n, p.Depth()), p});
+			Push(Candidate {Priority(h_.params, count, h_.n, p.Depth()), Start(p), p});
 		}
 	}
 	//! Queues a cherry. The least one is kept out of the heap while it beats the heap's top, so a chain of
@@ -198,7 +206,7 @@ private:
 	std::unordered_map<Label, uint64_t, LabelHash> counts_;
 	std::vector<Label> starts_; //!< leftmost depth-D descendants of the original leaves, sorted
 	std::priority_queue<Candidate, std::vector<Candidate>, std::greater<Candidate>> queue_;
-	Candidate next_ {0, Label {0, 0}};
+	Candidate next_ {0, Label {0, 0}, Label {0, 0}};
 	bool has_next_ = false;
 	Sum loglik_, loocv_;
 };

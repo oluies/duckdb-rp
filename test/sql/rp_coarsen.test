@@ -18,6 +18,21 @@ SELECT step, n_leaves, round(loglik, 9), penalty, round(loocv_score, 9) FROM rp_
 2	2	0.523248144	2.0	-0.75
 3	1	0.0	1.0	-1.0
 
+# Ties go to the leftmost cherry (NOTES.md, Section 15). Five points, D = 3, SEB 1: leaves 8:2, 5:1, 6:1, 7:1.
+# Cherries 4 (8 and its empty sibling 9) and 3 (6 and 7) both have count 2. 4 is to the left of 3, so it is
+# merged first: 4 leaves, loglik down by 2 ln 2 (8's 2 points spread over twice the volume). Merging the
+# smaller label, 3, first would give 3 leaves and the same loglik.
+statement ok
+CREATE TABLE tie AS SELECT rp_histogram([x], [0.0], [1.0], 3, threshold := 1) AS h
+FROM (VALUES (0.01), (0.02), (0.3), (0.6), (0.8)) t(x);
+
+query II
+SELECT n_leaves, round(loglik, 9) FROM rp_coarsening_path((SELECT h FROM tie)) WHERE step <= 2 ORDER BY step;
+----
+4	1.656870966
+4	0.270576605
+3	0.270576605
+
 # tau scales the penalty: m / tau
 query I
 SELECT list(penalty ORDER BY step) FROM rp_coarsening_path((SELECT h FROM h), tau := 0.5);
