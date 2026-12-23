@@ -31,12 +31,13 @@ duckdb_vector C(Vector &v) {
 	return reinterpret_cast<duckdb_vector>(&v);
 }
 
-rp::L1At At(Vector &at, idx_t row) {
+//! `who` is the SQL function, named in the errors.
+rp::L1At At(Vector &at, idx_t row, const string &who) {
 	if (FlatVector::IsNull(at, row)) {
-		throw InvalidInputException("rp_l1_distance: at must not be NULL");
+		throw InvalidInputException(who + ": at must not be NULL");
 	}
 	try {
-		return rp::ParseL1At(FlatVector::GetData<string_t>(at)[row].GetString());
+		return rp::ParseL1At(FlatVector::GetData<string_t>(at)[row].GetString(), who);
 	} catch (const rp::Error &e) {
 		throw InvalidInputException(e.what());
 	}
@@ -61,7 +62,7 @@ void DistanceFunction(DataChunk &args, ExpressionState &, Vector &result) {
 	result.SetVectorType(VectorType::FLAT_VECTOR);
 	auto out = FlatVector::GetDataMutable<double>(result);
 	for (idx_t row = 0; row < args.size(); row++) {
-		const rp::L1At at = At(args.data[2], row);
+		const rp::L1At at = At(args.data[2], row, "rp_l1_distance");
 		rp::Histogram a, b;
 		if (!ReadPair(args, row, a, b)) {
 			FlatVector::SetNull(result, row, true);
@@ -104,7 +105,7 @@ void PartsFunction(DataChunk &args, ExpressionState &, Vector &result) {
 	args.Flatten();
 	result.SetVectorType(VectorType::FLAT_VECTOR);
 	for (idx_t row = 0; row < args.size(); row++) {
-		const rp::L1At at = At(args.data[2], row);
+		const rp::L1At at = At(args.data[2], row, "rp_l1_parts");
 		rp::Histogram a, b;
 		if (!ReadPair(args, row, a, b)) { // an empty list entry keeps later offsets consistent
 			FlatVector::GetDataMutable<list_entry_t>(result)[row] = list_entry_t(ListVector::GetListSize(result), 0);

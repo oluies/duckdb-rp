@@ -65,17 +65,14 @@ double Mass(const Histogram &h, const Leaf &leaf, const Label &cells, int m) {
 	return (double(leaf.count) / double(h.n)) * std::ldexp(ToDouble(cells), -(m - leaf.Depth()));
 }
 
-void Check(const Histogram &a, const Histogram &b) {
+//! `who` is the SQL function, named in the errors.
+void Check(const Histogram &a, const Histogram &b, const std::string &who) {
 	if (!a.paving.SameBox(b.paving)) {
-		throw Error("rp_l1_distance: the histograms must have the same root box (dim, lo and hi)");
+		throw Error(who + ": the histograms must have the same root box (dim, lo and hi)");
 	}
 	if (a.n == 0 || b.n == 0) {
-		throw Error("rp_l1_distance: a histogram with n = 0 has no density");
+		throw Error(who + ": a histogram with n = 0 has no density");
 	}
-}
-
-bool IsZero(const Label &x) {
-	return x.hi == 0 && x.lo == 0;
 }
 
 //! One histogram's walk along its runs in the finer comparison, with the part of the current leaf that no leaf of
@@ -164,7 +161,7 @@ private:
 	}
 	//! The part of s's current leaf outside the other's leaves, as one piece, when the leaf ends.
 	void Flush(Side &s) {
-		if (IsZero(s.alone)) {
+		if (s.alone.IsZero()) {
 			return;
 		}
 		const Leaf &leaf = s.Current();
@@ -254,8 +251,8 @@ private:
 };
 
 template <class Emit>
-void Pieces(const Histogram &a, const Histogram &b, L1At at, Emit emit) {
-	Check(a, b);
+void Pieces(const Histogram &a, const Histogram &b, L1At at, const std::string &who, Emit emit) {
+	Check(a, b, who);
 	if (at == L1At::FINER) {
 		FinerWalk<Emit>(a, b, emit).Run();
 	} else {
@@ -265,7 +262,7 @@ void Pieces(const Histogram &a, const Histogram &b, L1At at, Emit emit) {
 
 } // namespace
 
-L1At ParseL1At(const std::string &name) {
+L1At ParseL1At(const std::string &name, const std::string &who) {
 	std::string lower(name);
 	std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) { return std::tolower(ch); });
 	if (lower == "finer") {
@@ -274,19 +271,19 @@ L1At ParseL1At(const std::string &name) {
 	if (lower == "coarser") {
 		return L1At::COARSER;
 	}
-	throw Error("rp_l1_distance: at must be 'finer' or 'coarser', not '" + name + "'");
+	throw Error(who + ": at must be 'finer' or 'coarser', not '" + name + "'");
 }
 
 double L1Distance(const Histogram &a, const Histogram &b, L1At at) {
 	Sum total;
-	Pieces(a, b, at, [&total](const L1Piece &p) { total.Add(p.contribution); });
+	Pieces(a, b, at, "rp_l1_distance", [&total](const L1Piece &p) { total.Add(p.contribution); });
 	return total.Value();
 }
 
 std::vector<L1Piece> L1Parts(const Histogram &a, const Histogram &b, L1At at) {
 	std::vector<L1Piece> out;
 	out.reserve(a.leaves.size() + b.leaves.size());
-	Pieces(a, b, at, [&out](const L1Piece &p) { out.push_back(p); });
+	Pieces(a, b, at, "rp_l1_parts", [&out](const L1Piece &p) { out.push_back(p); });
 	return out;
 }
 

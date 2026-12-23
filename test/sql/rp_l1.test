@@ -87,6 +87,22 @@ SELECT rp_l1_distance(a.h, b.h, at := NULL) FROM a, b;
 ----
 at must not be NULL
 
+# rp_l1_parts names itself in its errors
+statement error
+SELECT * FROM rp_l1_parts((SELECT h FROM a), (SELECT rp_histogram([x], [0.0], [2.0], 2) FROM (VALUES (0.1)) t(x)));
+----
+rp_l1_parts: the histograms must have the same root box
+
+statement error
+SELECT * FROM rp_l1_parts((SELECT h FROM a), (SELECT h FROM b), at := 'finest');
+----
+rp_l1_parts: at must be 'finer' or 'coarser'
+
+statement error
+SELECT * FROM rp_l1_parts((SELECT h FROM a), (SELECT h FROM b), at := NULL);
+----
+rp_l1_parts: at must not be NULL
+
 # --- properties on 2D data: three histograms of one box, different D, thresholds and priorities ---
 statement ok
 CREATE TABLE pts AS

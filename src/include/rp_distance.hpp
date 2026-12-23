@@ -12,8 +12,8 @@ namespace rp {
 //! exact integral of |f_a - f_b|), or at the coarser, each histogram's count summed over it.
 enum class L1At { FINER, COARSER };
 
-//! "finer" or "coarser" (any case); throws Error otherwise.
-L1At ParseL1At(const std::string &name);
+//! "finer" or "coarser" (any case); throws Error otherwise, naming `who`, the SQL function.
+L1At ParseL1At(const std::string &name, const std::string &who = "rp_l1_distance");
 
 //! One piece of the comparison. A piece is a cell, except a remainder: the part of a leaf outside the other
 //! histogram's leaves below it (at := finer), which carries the leaf's label and the volume left over.
