@@ -67,6 +67,35 @@ histogram (step 0) to the root. Each step merges the cherry of least priority. `
 `rp_select(h, method := 'loocv', tau := 1.0)`: the state on the path with the least `loocv_score`
 (`'loocv'`), or the greatest `loglik - penalty` (`'penalised'`). It keeps the cells, if `h` has them.
 
+## rp_l1_distance, rp_l1_parts
+
+`rp_l1_distance(a, b, at := 'finer') -> DOUBLE`: the L1 distance between the densities of two histograms, the
+integral of `|f_a - f_b|` over the root box. It is 0 for the same density and 2 for densities with no overlap;
+half of it is the largest difference in probability the two give to any one set. Both histograms need the same
+dimension and root box (`lo`, `hi`); their D, priority, threshold, selection and `keep_cells` may differ. Rows
+outside the box are not part of either density. NULL if either histogram is NULL or has `n = 0`.
+
+`at` is the partition the densities are compared on. `'finer'` takes each region at the finer of the two leaves
+covering it, which is the exact integral. `'coarser'` takes it at the coarser leaf, with each histogram's
+probability summed over it: it is never more than `'finer'`, and it leaves out differences of resolution, such as
+two windows of different sizes whose trees reach different depths.
+
+`rp_l1_parts(a, b, at := 'finer') -> TABLE(label, depth, volume, density_a, density_b, contribution, remainder)`:
+the pieces of the comparison, whose `contribution`s add up to the distance. `ORDER BY contribution DESC` shows
+where the two differ. A piece is a cell, except with `'finer'` the part of a leaf outside the other histogram's
+leaves below it: that row has `remainder = true`, the leaf's label and the volume left over.
+
+```sql
+-- how far each minute's density is from the minute before
+WITH w AS (SELECT minute, rp_histogram(x, [0, 0], [1, 1], 30, keep_cells := false) AS h
+           FROM events GROUP BY minute)
+SELECT minute, rp_l1_distance(h, lag(h) OVER (ORDER BY minute)) AS shift FROM w;
+```
+
+Two histograms of samples from one density are not 0 apart: each has its own sampling noise. To judge a shift,
+compare it with the distance between two halves of one window, or between windows known to be quiet. Comparing
+selected histograms (`rp_select`) or with `at := 'coarser'` lowers the noise.
+
 ## rp_to_blob, rp_from_blob, rp_merge_states
 
 A versioned, platform-independent binary format (`FORMAT.md` in the repository). `rp_merge_states(a, b)` merges

@@ -25,7 +25,7 @@ WRAP_SANITIZER := $(if $(findstring clang,$(shell $(CXX) --version 2>/dev/null))
 test_core:
 	@mkdir -p build
 	$(CXX) $(CORE_CXXFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=undefined $(WRAP_SANITIZER) -pthread \
-		test/core/test_core.cpp test/core/test_hist.cpp $(CORE_SOURCES) -o build/test_core
+		test/core/test_core.cpp test/core/test_hist.cpp test/core/test_distance.cpp $(CORE_SOURCES) -o build/test_core
 	build/test_core
 
 # The core on 8 threads under ThreadSanitizer, compared with a single-threaded pass (no DuckDB needed).

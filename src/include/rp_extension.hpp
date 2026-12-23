@@ -12,6 +12,7 @@ public:
 };
 
 //! C++-API registrations (src/cpp); NOTES.md, Section 10 gives the reason for each.
+void RegisterDistance(ExtensionLoader &loader);
 void RegisterHistogram(ExtensionLoader &loader);
 void RegisterMacros(ExtensionLoader &loader);
 void RegisterSelect(ExtensionLoader &loader);

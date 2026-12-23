@@ -25,6 +25,8 @@ rp_density(h, x DOUBLE[]) -> DOUBLE
 rp_leaves(h) -> TABLE(label, depth, count, volume, density)
 rp_coarsening_path(h, tau := 1.0) -> TABLE(step, n_leaves, loglik, penalty, loocv_score)
 rp_select(h, method := 'loocv' | 'penalised', tau := 1.0) -> histogram STRUCT
+rp_l1_distance(a, b, at := 'finer' | 'coarser') -> DOUBLE                   -- the L1 distance of two densities
+rp_l1_parts(a, b, at := ...) -> TABLE(label, depth, volume, density_a, density_b, contribution, remainder)
 rp_to_blob(h) -> BLOB, rp_from_blob(b) -> histogram STRUCT, rp_merge_states(a BLOB, b BLOB) -> BLOB
 SET rp_max_cells = N                                                          -- cap distinct cells per aggregate state
 ```

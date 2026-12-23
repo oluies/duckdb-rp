@@ -1,0 +1,161 @@
+# name: test/sql/rp_l1.test
+# description: rp_l1_distance and rp_l1_parts, the L1 distance between two histograms (NOTES.md, Section 16)
+# group: [sql]
+
+require rp
+
+# a: two points at 0.1, D = 2, threshold 0: one leaf, cell 4 = [0, 0.25), density 4.
+# b: points 0.1 and 0.3, D = 1: one leaf, cell 2 = [0, 0.5), density 2.
+# At the finer leaf: |4 - 2| * 0.25 on [0, 0.25) and |0 - 2| * 0.25 on [0.25, 0.5): 1.
+# At the coarser leaf (2) both put probability 1 on [0, 0.5): 0.
+statement ok
+CREATE TABLE a AS SELECT rp_histogram([x], [0.0], [1.0], 2, threshold := 0) AS h FROM (VALUES (0.1), (0.1)) t(x);
+
+statement ok
+CREATE TABLE b AS SELECT rp_histogram([x], [0.0], [1.0], 1, threshold := 0) AS h FROM (VALUES (0.1), (0.3)) t(x);
+
+query IIII
+SELECT rp_l1_distance(a.h, b.h), rp_l1_distance(a.h, b.h, at := 'coarser'), rp_l1_distance(b.h, a.h),
+       rp_l1_distance(a.h, a.h) FROM a, b;
+----
+1.0	0.0	1.0	0.0
+
+# the pieces: cell 4 in both, then the rest of b's leaf 2 (a remainder: [0.25, 0.5), not a cell)
+query IIIIIII
+SELECT * FROM rp_l1_parts((SELECT h FROM a), (SELECT h FROM b));
+----
+4	2	0.25	4.0	2.0	0.5	false
+2	1	0.25	0.0	2.0	0.5	true
+
+query IIIIIII
+SELECT * FROM rp_l1_parts((SELECT h FROM a), (SELECT h FROM b), at := 'COARSER');
+----
+2	1	0.5	2.0	2.0	0.0	false
+
+# no overlap: 2 (threshold 0 splits down to D; with the default 10 one point stays at the root, density 1 everywhere)
+query II
+SELECT rp_l1_distance(
+  (SELECT rp_histogram([x], [0.0], [1.0], 1, threshold := 0) FROM (VALUES (0.1)) t(x)),
+  (SELECT rp_histogram([x], [0.0], [1.0], 3, threshold := 0) FROM (VALUES (0.9)) t(x))),
+  rp_l1_distance(
+  (SELECT rp_histogram([x], [0.0], [1.0], 1) FROM (VALUES (0.1)) t(x)),
+  (SELECT rp_histogram([x], [0.0], [1.0], 3) FROM (VALUES (0.9)) t(x)));
+----
+2.0	0.0
+
+# D = 127: cell positions up to 2^127. a: 0 and 1, one point in each extreme cell at depth 127; b: two points at 1.
+# Finer: |0.5 - 1| on the rightmost cell, 0.5 on the leftmost: 1. Then all the probability in the rightmost cell
+# at depth 127 against the rightmost cell at depth 60, which holds it: 1 - 2^-67 inside, 1 - 2^-67 outside, which
+# is 2 in doubles, at the finer leaf; 0 at the coarser.
+query III
+SELECT rp_l1_distance(
+  (SELECT rp_histogram([x], [0.0], [1.0], 127, threshold := 0) FROM (VALUES (0.0), (1.0)) t(x)),
+  (SELECT rp_histogram([x], [0.0], [1.0], 127, threshold := 0) FROM (VALUES (1.0), (1.0)) t(x))),
+  rp_l1_distance(
+  (SELECT rp_histogram([x], [0.0], [1.0], 127, threshold := 0) FROM (VALUES (1.0), (1.0)) t(x)),
+  (SELECT rp_histogram([x], [0.0], [1.0], 60, threshold := 0) FROM (VALUES (1.0)) t(x))),
+  rp_l1_distance(
+  (SELECT rp_histogram([x], [0.0], [1.0], 127, threshold := 0) FROM (VALUES (1.0), (1.0)) t(x)),
+  (SELECT rp_histogram([x], [0.0], [1.0], 60, threshold := 0) FROM (VALUES (1.0)) t(x)), at := 'coarser');
+----
+1.0	2.0	0.0
+
+# NULL in, NULL out (lag gives NULL on the first row); n = 0 has no density: NULL
+query II
+SELECT rp_l1_distance(NULL, h), rp_l1_distance(h, (SELECT rp_histogram([x], [0.0], [1.0], 2) FROM (VALUES (5.0)) t(x)))
+FROM a;
+----
+NULL	NULL
+
+query I
+SELECT count(*) FROM rp_l1_parts(NULL, (SELECT h FROM a));
+----
+0
+
+statement error
+SELECT rp_l1_distance(a.h, (SELECT rp_histogram([x], [0.0], [2.0], 2) FROM (VALUES (0.1)) t(x))) FROM a;
+----
+the histograms must have the same root box
+
+statement error
+SELECT rp_l1_distance(a.h, b.h, at := 'finest') FROM a, b;
+----
+at must be 'finer' or 'coarser'
+
+statement error
+SELECT rp_l1_distance(a.h, b.h, at := NULL) FROM a, b;
+----
+at must not be NULL
+
+# rp_l1_parts names itself in its errors
+statement error
+SELECT * FROM rp_l1_parts((SELECT h FROM a), (SELECT rp_histogram([x], [0.0], [2.0], 2) FROM (VALUES (0.1)) t(x)));
+----
+rp_l1_parts: the histograms must have the same root box
+
+statement error
+SELECT * FROM rp_l1_parts((SELECT h FROM a), (SELECT h FROM b), at := 'finest');
+----
+rp_l1_parts: at must be 'finer' or 'coarser'
+
+statement error
+SELECT * FROM rp_l1_parts((SELECT h FROM a), (SELECT h FROM b), at := NULL);
+----
+rp_l1_parts: at must not be NULL
+
+# --- properties on 2D data: three histograms of one box, different D, thresholds and priorities ---
+statement ok
+CREATE TABLE pts AS
+SELECT k, [((hash(i, 2 * k) % 1000) + 0.5) / 1000.0 * (k + 1) / 3.0, ((hash(i, 2 * k + 1) % 1000) + 0.5) / 1000.0] AS x
+FROM range(3) t(k), range(4000) s(i);
+
+statement ok
+CREATE TABLE p AS
+SELECT 0 AS k, rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 20, threshold := 5.0) AS h FROM pts WHERE k = 0
+UNION ALL
+SELECT 1, rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 30, threshold := 20.0) FROM pts WHERE k = 1
+UNION ALL
+SELECT 2, rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 25, priority := 'spc', threshold := 0.0005) FROM pts WHERE k = 2;
+
+# symmetric, at most 2, coarser <= finer, the triangle inequality
+query IIII
+SELECT bool_and(abs(rp_l1_distance(x.h, y.h) - rp_l1_distance(y.h, x.h)) < 1e-12),
+       bool_and(rp_l1_distance(x.h, y.h) BETWEEN 0 AND 2),
+       bool_and(rp_l1_distance(x.h, y.h, at := 'coarser') <= rp_l1_distance(x.h, y.h) + 1e-12),
+       bool_and(rp_l1_distance(x.h, z.h) <= rp_l1_distance(x.h, y.h) + rp_l1_distance(y.h, z.h) + 1e-12)
+FROM p x, p y, p z;
+----
+true	true	true	true
+
+# the contributions add up to the distance, for both partitions
+query II
+SELECT bool_and(abs((SELECT sum(contribution) FROM rp_l1_parts(x.h, y.h)) - rp_l1_distance(x.h, y.h)) < 1e-12),
+       bool_and(abs((SELECT sum(contribution) FROM rp_l1_parts(x.h, y.h, at := 'coarser'))
+                    - rp_l1_distance(x.h, y.h, at := 'coarser')) < 1e-12)
+FROM p x, p y;
+----
+true	true
+
+# volume * |density_a - density_b| is the contribution of every finer piece
+query I
+SELECT bool_and(abs(q.volume * abs(q.density_a - q.density_b) - q.contribution) <= 1e-9 * (q.contribution + 1e-9))
+FROM p x, p y, rp_l1_parts(x.h, y.h) q;
+----
+true
+
+# the root volume cancels: the same points in a box 8 times as large in each axis (the split order is the same, and
+# a power of two scales every midpoint exactly) give exactly the same distance
+query I
+SELECT (SELECT rp_l1_distance(x.h, y.h) FROM p x, p y WHERE x.k = 0 AND y.k = 1) = rp_l1_distance(
+  (SELECT rp_histogram(list_transform(x, lambda v: 8 * v), [0.0, 0.0], [8.0, 8.0], 20, threshold := 5.0) FROM pts WHERE k = 0),
+  (SELECT rp_histogram(list_transform(x, lambda v: 8 * v), [0.0, 0.0], [8.0, 8.0], 30, threshold := 20.0) FROM pts WHERE k = 1));
+----
+true
+
+# without cells: the same distance (only the tree is read)
+query I
+SELECT rp_l1_distance(x.h, y.h) = rp_l1_distance(
+  (SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 20, threshold := 5.0, keep_cells := false) FROM pts WHERE k = 0), y.h)
+FROM p x, p y WHERE x.k = 0 AND y.k = 1;
+----
+true
