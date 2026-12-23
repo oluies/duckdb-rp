@@ -52,6 +52,8 @@ help:
 	@echo "make test_interrupt   - rp_histogram, rp_select, rp_histogram_stream stop on con.interrupt() (uv, Python 3.15)"
 	@echo "make test_leaks       - no memory leaks in the extension (LeakSanitizer on Linux, leaks on macOS)"
 	@echo "make notebook         - the marimo notebook against this build, exported to build/notebook/index.html"
+	@echo "make anomaly          - the anomaly detection notebook against this build, to build/anomaly/index.html"
+	@echo "make odds_data        - download the 14 ODDS datasets for the notebook's real-data section"
 	@echo "make compare_reference - against the SparksInTheDark reference (sbt, Spark, Java 17; manual);"
 	@echo "                         RP_REFERENCE=sdt against SparkDensityTree v0.2.0 (the 2026 fixes)"
 	@echo "make examples         - the SparkDensityTree-examples notebooks on rp, to build/examples/index.html (manual)"
@@ -83,6 +85,18 @@ NOTEBOOK_HTML ?= build/notebook/index.html
 .PHONY: notebook
 notebook: release
 	RP_EXTENSION=$(PROJ_DIR)$(EXTENSION_BINARY) uvx marimo@0.25.2 export html --sandbox notebooks/rp_explained.py -o $(NOTEBOOK_HTML)
+
+# Anomaly detection with rp against k-means and Isolation Forest, 2 to 50 dimensions and with PCA
+# (notebooks/anomaly_detection.py); its assertions check the main results. CI runs it; pages.yml publishes it.
+ANOMALY_HTML ?= build/anomaly/index.html
+.PHONY: anomaly
+anomaly: release
+	RP_EXTENSION=$(PROJ_DIR)$(EXTENSION_BINARY) uvx marimo@0.25.2 export html --sandbox notebooks/anomaly_detection.py -o $(ANOMALY_HTML)
+
+# The 14 ODDS datasets for the notebook's real-data section (pinned, SHA-256 checked; without them it is skipped)
+.PHONY: odds_data
+odds_data:
+	scripts/fetch_odds.sh notebooks/data/odds
 
 # The SparkDensityTree-examples notebooks run on rp, next to their published results
 # (notebooks/sparkdensitytree_examples.py). 10^7 points per example; RP_EXAMPLES_N=1000000 is quicker.
