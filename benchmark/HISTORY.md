@@ -14,6 +14,21 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-23: ties between cherries go to the leftmost ([#42](https://github.com/oluies/duckdb-rp/pull/42))
+
+The coarsening queue compares a second key, the cherry's leftmost depth-D cell, when priorities tie (NOTES.md,
+Section 15). The results change wherever counts tie, so the before and after paths are not the same; the times
+are. A script built a histogram of 10⁷ points (`threshold := 10`, `keep_cells := false`) and timed
+`rp_coarsening_path` and `rp_select` three times each; fastest run:
+
+| 10⁷ points | path before | path after | `rp_select` before | `rp_select` after |
+|---|---|---|---|---|
+| d = 2, D = 40, 1,441,520 leaves | 2.27 s | 2.56 s | 4.21 s | 4.53 s |
+| d = 10, D = 60, 1,493,878 leaves | 2.45 s | 2.49 s | 4.43 s | 4.23 s |
+
+The runs before spread from 2.27 to 2.50 s and 4.21 to 4.85 s, so the differences are within run-to-run spread.
+LOO-CV chose 10,393 leaves instead of 10,500 (d = 2) and 471,478 instead of 458,499 (d = 10).
+
 ## 2026-12-21: the full-size runs without cells ([#39](https://github.com/oluies/duckdb-rp/pull/39))
 
 `make examples_fullsize FULLSIZE_FLAGS=--no-cells` builds the training histograms with `keep_cells := false` (#37).
