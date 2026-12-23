@@ -614,8 +614,11 @@ Distances between consecutive windows:
 Against a reference of the last hour, built exactly from stored states (this needs the cells, so not
 `keep_cells := false`):
 
-    SELECT rp_l1_distance(rp_from_blob(reduce(list(blob), lambda s, b: rp_merge_states(s, b))), now.h)
-    FROM states, now WHERE states.minute >= now.minute - INTERVAL 1 HOUR AND states.minute < now.minute;
+    SELECT rp_l1_distance(
+             (SELECT rp_from_blob(reduce(list(blob), lambda s, b: rp_merge_states(s, b))) FROM states
+              WHERE states.minute >= now.minute - INTERVAL 1 HOUR AND states.minute < now.minute),
+             now.h) AS shift
+    FROM now;
 
 Where the latest shift happened: `SELECT * FROM rp_l1_parts(old.h, new.h) ORDER BY contribution DESC LIMIT
 10`, and each label maps to a box (Section 1).
