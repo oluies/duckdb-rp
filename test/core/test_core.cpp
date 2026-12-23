@@ -14,6 +14,7 @@ int g_failures = 0;
 int g_checks = 0;
 
 void RunHistTests();
+void RunDistanceTests();
 
 using rp::Label;
 using rp::Paving;
@@ -134,6 +135,7 @@ int main() {
 	TestCells2D();
 	TestValidation();
 	RunHistTests();
+	RunDistanceTests();
 	std::printf("test_core: %d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

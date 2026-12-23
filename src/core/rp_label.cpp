@@ -118,7 +118,11 @@ double Paving::VolumeAt(int k) const {
 }
 
 bool Paving::SameGeometry(const Paving &o) const {
-	return d == o.d && depth == o.depth && lo == o.lo && hi == o.hi;
+	return depth == o.depth && SameBox(o);
+}
+
+bool Paving::SameBox(const Paving &o) const {
+	return d == o.d && lo == o.lo && hi == o.hi;
 }
 
 static bool InsideRoot(const Paving &p, const double *x) {

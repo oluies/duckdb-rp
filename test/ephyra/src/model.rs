@@ -348,3 +348,39 @@ pub fn state_at(leaves: &[(u128, u64)], merges: &[u128], k: usize) -> Vec<(u128,
     }
     cur.into_iter().collect()
 }
+
+/// The L1 distance between two histograms of one box from their leaves [(label, count)] (rp's NOTES.md Section 16),
+/// in probabilities so that the root volume never enters. Finer: a recursion over the tree, where a node inside a
+/// leaf of each histogram, or of one with no leaf of the other below it, adds |P_a - P_b| over the node, and any
+/// other node splits. Coarser: the leaves of either histogram in no leaf of the other, each adding |P_a - P_b|.
+pub fn l1(a: &[(u128, u64)], na: u64, b: &[(u128, u64)], nb: u64, finer: bool) -> f64 {
+    let inside = |l: u128, node: u128| depth_of(l) >= depth_of(node) && l >> (depth_of(l) - depth_of(node)) == node;
+    let covering = |leaves: &[(u128, u64)], node: u128| leaves.iter().find(|(l, _)| inside(node, *l)).copied();
+    // the probability a histogram gives to node, if node is inside one of its leaves (or no leaf: 0)
+    let mass = |leaves: &[(u128, u64)], n: u64, node: u128| {
+        covering(leaves, node).map_or(0.0, |(l, c)| c as f64 / n as f64 * 0.5f64.powi((depth_of(node) - depth_of(l)) as i32))
+    };
+    let splits = |leaves: &[(u128, u64)], node: u128| {
+        covering(leaves, node).is_none() && leaves.iter().any(|(l, _)| *l != node && inside(*l, node))
+    };
+    fn integral(node: u128, f: &dyn Fn(u128) -> Option<f64>) -> f64 {
+        match f(node) {
+            Some(x) => x,
+            None => integral(2 * node, f) + integral(2 * node + 1, f),
+        }
+    }
+    if finer {
+        let at = |node: u128| {
+            if splits(a, node) || splits(b, node) {
+                None
+            } else {
+                Some((mass(a, na, node) - mass(b, nb, node)).abs())
+            }
+        };
+        return integral(1, &at);
+    }
+    let mut outer: Vec<u128> = a.iter().map(|(l, _)| *l).filter(|l| covering(b, *l).map_or(true, |(o, _)| o == *l)).collect();
+    outer.extend(b.iter().map(|(l, _)| *l).filter(|l| covering(a, *l).is_none()));
+    let total = |leaves: &[(u128, u64)], n: u64, o: u128| leaves.iter().filter(|(l, _)| inside(*l, o)).map(|(_, c)| *c as f64 / n as f64).sum::<f64>();
+    outer.iter().map(|o| (total(a, na, *o) - total(b, nb, *o)).abs()).sum()
+}

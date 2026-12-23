@@ -22,6 +22,7 @@ set(EXTENSION_SOURCES
     src/core/rp_tree.cpp
     src/core/rp_format.cpp
     src/core/rp_coarsen.cpp
+    src/core/rp_distance.cpp
     # bindings on the stable C API (duckdb.h)
     src/functions/rp_cell.cpp
     src/functions/rp_struct.cpp
@@ -32,6 +33,7 @@ set(EXTENSION_SOURCES
     # C++ API: entry point
     src/cpp/rp_extension.cpp
     src/cpp/rp_histogram.cpp
+    src/cpp/rp_l1.cpp
     src/cpp/rp_macros.cpp
     src/cpp/rp_select.cpp
     src/cpp/rp_stream.cpp)

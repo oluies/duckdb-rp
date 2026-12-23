@@ -220,7 +220,6 @@ form, the minimum-LOO state along the coarsening path.
   priority per histogram.
 - `UniformSplitTree`.
 - Randomised tie-breaking (paper). Ours is deterministic, as in the reference tests.
-- The L1 distance between two histograms, `rp_l1_distance`: designed in Section 16, not built.
 
 ## 8. Reference defects found (not reproduced)
 
@@ -492,7 +491,14 @@ Fixes 1 and 8 (collation) and 7 (the candidates of one MDE round need not lie on
 estimate they chose, above all on sparse or line-concentrated data. The examples notebook's MDE choices for rp
 are compared with those published choices, so a disagreement there is not by itself a defect of rp.
 
-## 16. The L1 distance between two histograms: `rp_l1_distance` (design, not implemented)
+## 16. The L1 distance between two histograms: `rp_l1_distance`
+
+Implemented 2026-12-23 as designed below: `src/core/rp_distance.cpp` (the merge of runs), `src/cpp/rp_l1.cpp`
+(the SQL functions; `rp_l1_parts` is a table macro over `rp_l1_parts_list`). `at` is a keyword in DuckDB's SQL, so
+the macro's body quotes it (`"at"`); `at := ...` in a call parses. Tested by `test/sql/rp_l1.test`,
+`test/core/test_distance.cpp` (against a brute force over every depth-M cell), section 12 of the explainer notebook
+(a recursion over the tree) and ephyra's P8 (`model::l1`). Not done: the comparison with v0.2.0 (whether it has a
+function for the L1 distance of two histograms is still to be checked).
 
 A histogram per window (time, site, population) is already one `GROUP BY` away, and `rp_merge_states` adds
 windows exactly. What is missing is a measure of how far two such densities are apart, and where. With it, a

@@ -179,3 +179,19 @@ order as the model, and `rp_select` chose the earliest best state of that path w
 methods and four values of tau. Not covered: histograms with more than about 10^6 leaves (the run time of the path
 and of the model), and paths where two cherries' priorities differ only in the last bits of a double, beyond what
 the tie order check reaches.
+
+## Fifth round (2026-12-23): rp_l1_distance
+
+| | Property | Oracle | Source of the expectation |
+|---|---|---|---|
+| P8 | For two histograms of one box with their own D, priority, threshold and points, `rp_l1_distance(a, b)` and `rp_l1_distance(a, b, at := 'coarser')` equal the model (`model::l1`); the distance is symmetric, at most 2, the coarser at most the finer; `rp_l1_parts`' contributions add up to it; NULL when either histogram is NULL or has n = 0 | reference (`model::l1`) and metamorphic | rp's NOTES.md Section 16; docs functions: rp_l1_distance |
+
+`model::l1` works in probabilities, so the root volume never enters: at the finer leaf a recursion from the root,
+where a node inside a leaf of each histogram (or of one, with no leaf of the other below it) adds |P_a - P_b| and any
+other node splits; at the coarser leaf the leaves of either histogram in no leaf of the other. It shares nothing with
+rp's merge of runs. The pairs are `gen::pair`: P1's cases, and a second histogram on the first one's box.
+
+| P8, seeds 1, 2, 3 | 300 each | all passed |
+
+Oracle sanity: with the absolute value dropped from the model's finer sum, P8 failed on its first case
+(`p8:finer`); the model was restored.

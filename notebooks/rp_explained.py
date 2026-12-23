@@ -347,5 +347,86 @@ def _(D, HI, LO, con, mo, seb_slider):
     return
 
 
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ## 12. The L1 distance between two histograms
+
+    $L_1(a, b) = \int |f_a - f_b|$ over the root box, between 0 and 2; half of it is the largest difference in
+    probability the two give to any one set. `rp_l1_distance` computes it by one merge of the two leaf lists
+    (NOTES.md, Section 16). Here it is recomputed by a recursion over the tree that shares nothing with that merge:
+    a node inside a leaf of each histogram, or of one with no leaf of the other below it, has constant densities
+    and adds $|f_a - f_b| \operatorname{vol}$; any other node splits into its children. With `at := 'coarser'` the
+    pieces are the leaves of either histogram that lie in no leaf of the other, and each adds $|P_a - P_b|$.
+    """)
+    return
+
+
+@app.function
+def l1_model(leaves_a, n_a, leaves_b, n_b, root_volume, at):
+    """L1 between two leaf lists [(label, count)] of one box, by recursion over the tree (finer) or over the outer
+    leaves (coarser)."""
+    a, b = dict(leaves_a), dict(leaves_b)
+    depth = lambda lab: lab.bit_length() - 1  # noqa: E731
+    vol = lambda lab: root_volume * 2.0 ** -depth(lab)  # noqa: E731
+    inside = lambda lab, node: depth(lab) >= depth(node) and lab >> (depth(lab) - depth(node)) == node  # noqa: E731
+
+    def covering(leaves, node):  # the leaf at or above node, or None
+        while node >= 1 and node not in leaves:
+            node >>= 1
+        return node if node >= 1 else None
+
+    def density(leaves, n, node):
+        leaf = covering(leaves, node)
+        return leaves[leaf] / n / vol(leaf) if leaf else 0.0
+
+    def splits(leaves, node):  # node is not inside a leaf, but has a leaf strictly below
+        return covering(leaves, node) is None and any(inside(lab, node) and lab != node for lab in leaves)
+
+    def integral(node):
+        if splits(a, node) or splits(b, node):
+            return integral(2 * node) + integral(2 * node + 1)
+        return abs(density(a, n_a, node) - density(b, n_b, node)) * vol(node)
+
+    if at == "finer":
+        return integral(1)
+    outer = [lab for lab in a if covering(b, lab) in (None, lab)] + [lab for lab in b if covering(a, lab) is None]
+    mass = lambda leaves, n, o: sum(c / n for lab, c in leaves.items() if inside(lab, o))  # noqa: E731
+    return sum(abs(mass(a, n_a, o) - mass(b, n_b, o)) for o in outer)
+
+
+@app.cell
+def _(D, HI, LO, checks, con, math, mo, n_in, root_volume):
+    _ = checks  # rerun when the SEB and SPC trees are rebuilt
+    con.execute(f"""CREATE OR REPLACE TABLE h_halves AS
+        SELECT 0 AS half, rp_histogram(x, {LO}, {HI}, {D}, threshold := 3) AS h FROM pts WHERE i % 2 = 0
+        UNION ALL
+        SELECT 1, rp_histogram(x, {LO}, {HI}, {D - 2}, threshold := 7) FROM pts WHERE i % 2 = 1""")
+
+    def _leaves(sql):
+        return [(int(lab), c) for lab, c in con.execute(f"SELECT label, count FROM rp_leaves(({sql}))").fetchall()]
+
+    _pairs = {
+        "SEB and SPC trees of the same points": ("SELECT h FROM h_seb", "SELECT h FROM h_spc"),
+        f"the two halves of the points, at D = {D} and {D - 2}": (
+            "SELECT h FROM h_halves WHERE half = 0", "SELECT h FROM h_halves WHERE half = 1"),
+    }
+    _rows = []
+    for _name, (_qa, _qb) in _pairs.items():
+        _la, _lb = _leaves(_qa), _leaves(_qb)
+        _na, _nb = sum(c for _, c in _la), sum(c for _, c in _lb)
+        for _at in ("finer", "coarser"):
+            _theirs = con.execute(f"SELECT rp_l1_distance(({_qa}), ({_qb}), at := '{_at}')").fetchone()[0]
+            _ours = l1_model(_la, _na, _lb, _nb, root_volume, _at)
+            assert math.isclose(_theirs, _ours, rel_tol=1e-12, abs_tol=1e-15), f"{_name}, {_at}: {_theirs} vs {_ours}"
+            _parts = con.execute(f"SELECT sum(contribution) FROM rp_l1_parts(({_qa}), ({_qb}), at := '{_at}')").fetchone()[0]
+            assert math.isclose(_parts, _theirs, rel_tol=1e-12, abs_tol=1e-15), f"{_name}, {_at}: the parts add to {_parts}"
+            _rows.append(f"| {_name} | {_at} | {_theirs:.6f} |")
+    assert n_in == sum(c for _, c in _leaves("SELECT h FROM h_seb"))
+    mo.md("| histograms | at | `rp_l1_distance` |\n|---|---|---|\n" + "\n".join(_rows) +
+          "\n\nEach equals the recursion, and `rp_l1_parts`' contributions add up to it.")
+    return
+
+
 if __name__ == "__main__":
     app.run()

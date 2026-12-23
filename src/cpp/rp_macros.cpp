@@ -21,6 +21,11 @@ static const DefaultTableMacro RP_TABLE_MACROS[] = {{DEFAULT_SCHEMA,
                                                      {"h", nullptr},
                                                      {{"tau", "1.0"}, {nullptr, nullptr}},
                                                      "SELECT unnest(rp_path_list(h, tau), recursive := true)"},
+                                                    {DEFAULT_SCHEMA,
+                                                     "rp_l1_parts",
+                                                     {"a", "b", nullptr},
+                                                     {{"at", "'finer'"}, {nullptr, nullptr}},
+                                                     "SELECT unnest(rp_l1_parts_list(a, b, \"at\"), recursive := true)"},
                                                     {nullptr, nullptr, {nullptr}, {{nullptr, nullptr}}, nullptr}};
 
 void RegisterMacros(ExtensionLoader &loader) {
