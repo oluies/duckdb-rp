@@ -453,3 +453,40 @@ Two traps found while building the harness, recorded so they are not rediscovere
   driver uses `formatLocal(Locale.ROOT, ...)`.
 
 The comparison is manual (it downloads Spark), not part of CI.
+
+## 15. The 2026 fixes (SparkDensityTree v0.2.0) and this comparison
+
+SparkDensityTree v0.2.0 (https://github.com/lamastex/SparkDensityTree, Apache-2.0, `81bd27c`) is the code of
+Section 11 with nine fixes, listed in its `CHANGES-2026.md`. They were found by reading `c0a1837`, the commit
+`compare_reference` pins, so each applies to the code rp was compared against. `RP_REFERENCE=sdt make
+compare_reference` runs the comparison against v0.2.0 (checkout in `build/reference-sdt`).
+
+| fix | what it changes | in `Compare.scala`'s calls? | effect here |
+|---|---|---|---|
+| 1, 8 | nested collation (`mrpOperate`): an operand swap, and which operand is finer | no (MDE only) | none |
+| 2 | input checks for `getMDE` and `mdeStep` (`k <= 3` hung) | no (MDE only) | none |
+| 3 | `leftRightOrd` a lawful total order (ancestor first) | the sort before `mergeLeavesHistogram` | none: depth-D cells only, no ancestor pairs (the trap in Section 14 was this defect) |
+| 4 | a partition's lone subtree raised only to the depth limit, and the driver walk always run | `mergeLeavesHistogram(..., depthLimit = 0)` | none: one partition and depth limit 0, where the root is still right |
+| 5 | Yatracos counts summed as values, not accumulators | no (MDE only) | none |
+| 6 | the first cell of each merge walk checked against the count limit | `maximalCountSubtreeGeneration` | none: the fullest depth-16 cell of the 3000 points holds 4, under the limit 10, so condition (G) holds |
+| 7 | ties between cherries broken left to right (`cherryMergeOrder`) | `backtrackWithNodes` | none for the two compared paths, whose priorities carry the label; see below |
+| 9 | Scheffé sets renamed Yatracos sets | no | none |
+
+Run on 2026-12-22: against `c0a1837` and against v0.2.0 the leaves (452) and both paths (454 steps) are
+identical. The fixes do not change anything rp was checked against.
+
+**Ties between cherries.** Fix 7 makes the reference's own tie rule (priority alone, as `getMDE` and the
+examples use it) the leftmost cherry first, in `leftRightOrd`. rp breaks ties by the smaller label number
+(Section 5), which is what `Compare.scala` passes in the priority. The two agree for cherries at the same depth
+and disagree across depths: of cherries 3 (the right half) and 4 (the leftmost quarter), rp merges 3 and v0.2.0
+merges 4. Both make each merge a function of the current histogram, which is condition (T). With the count alone
+as priority, SEB ties are common: against v0.2.0, 303 of the 454 steps of the count-only SEB path differ, and
+LOO-CV picks step 364 (90 leaves) with rp's rule and step 363 (91 leaves) with v0.2.0's. The comparison prints
+this as a note. Matching v0.2.0 would mean breaking ties by left-to-right position, for example by
+`label << (D - depth(label))`, the leftmost depth-D cell under the cherry, which is distinct for disjoint
+cherries. That changes rp's paths wherever counts tie: open, not decided.
+
+**The SparkDensityTree-examples results.** The published notebooks ran `getMDE` with the code before these fixes.
+Fixes 1 and 8 (collation) and 7 (the candidates of one MDE round need not lie on one path) can change the
+estimate they chose, above all on sparse or line-concentrated data. The examples notebook's MDE choices for rp
+are compared with those published choices, so a disagreement there is not by itself a defect of rp.
