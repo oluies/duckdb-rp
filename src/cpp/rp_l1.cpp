@@ -20,9 +20,9 @@ namespace duckdb {
 namespace {
 
 LogicalType PartsListType() {
-	child_list_t<LogicalType> members {{"label", LogicalType::UHUGEINT},      {"depth", LogicalType::INTEGER},
-	                                   {"volume", LogicalType::DOUBLE},       {"density_a", LogicalType::DOUBLE},
-	                                   {"density_b", LogicalType::DOUBLE},    {"contribution", LogicalType::DOUBLE},
+	child_list_t<LogicalType> members {{"label", LogicalType::UHUGEINT},   {"depth", LogicalType::INTEGER},
+	                                   {"volume", LogicalType::DOUBLE},    {"density_a", LogicalType::DOUBLE},
+	                                   {"density_b", LogicalType::DOUBLE}, {"contribution", LogicalType::DOUBLE},
 	                                   {"remainder", LogicalType::BOOLEAN}};
 	return LogicalType::LIST(LogicalType::STRUCT(members));
 }

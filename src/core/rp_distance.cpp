@@ -112,8 +112,8 @@ template <class Emit>
 class FinerWalk {
 public:
 	FinerWalk(const Histogram &a, const Histogram &b, Emit &emit)
-	    : m_(std::max(a.paving.depth, b.paving.depth)), deep_(a.paving.depth >= b.paving.depth ? a : b), a_(a, m_, true),
-	      b_(b, m_, false), emit_(emit) {
+	    : m_(std::max(a.paving.depth, b.paving.depth)), deep_(a.paving.depth >= b.paving.depth ? a : b),
+	      a_(a, m_, true), b_(b, m_, false), emit_(emit) {
 	}
 	void Run() {
 		while (!a_.Done() || !b_.Done()) {
