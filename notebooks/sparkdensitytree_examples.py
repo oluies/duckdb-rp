@@ -936,7 +936,13 @@ def _(json, mo):
           f"\n\nrp's times on one machine ({next(iter(_res.values()))['machine']}, "
           f"{next(iter(_res.values()))['threads']} threads). For comparison, `getMDE` alone took 161 s "
           "(Uniform10D-1TB), 965 s (Uniform2D-1TB) and 2,070 s (2D-LineMixtures-1TB) on the notebooks' Databricks cluster, after the data had "
-          "been labelled.")
+          "been labelled."
+          + ("" if all(_r.get("keep_cells", True) for _r in _res.values()) else
+             " These runs built the training histograms without cells (`--no-cells`, `keep_cells := false`), which "
+             "gives the same trees with less memory; the README's table has the times and memory of the runs with "
+             "cells. Without cells the 1 TB runs skip the check of the path against rp's tree at twice the count "
+             "limit; the merge order used here was checked against `rp_coarsening_path` step by step instead "
+             "(NOTES.md, Section 15)."))
     return
 
 

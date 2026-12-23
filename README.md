@@ -128,7 +128,8 @@ has a depth-D cell of its own, and the number of distinct cells is what decides 
 covers generating the data, LOO-CV and the L1 errors; the notebook prints the time of every stage. The whole
 notebook takes 2.8 minutes.
 
-The full-size runs, on the same machine:
+The full-size runs, on the same machine, with cells (recorded 2026-12-19; the results file now holds a later run
+without cells, whose numbers follow the table):
 
 | run | points (training + validation) | finest histogram | total | peak memory |
 |---|---|---|---|---|

@@ -20,8 +20,8 @@ cargo test --release -- --test-threads=4          # EPHYRA_TESTS, EPHYRA_SEED, E
 
 The model (`src/model.rs`) is written from the documents, not from the C++: first widest side with ties to
 the lowest index, `mid = (lo + hi) / 2` on the current box, `x >= mid` right, closed root box; SEB
-`count > t`, SPC `count > n/2 || (1 - c/n) 2^-depth > t`; cherries merged least priority first, ties by
-label; `loglik = sum c ln(c / (n v))`, `loocv = sum (c/n)^2/v - 2 c (c-1)/(v n (n-1))`; selection least LOO
+`count > t`, SPC `count > n/2 || (1 - c/n) 2^-depth > t`; cherries merged least priority first, ties to the
+leftmost cherry (its leftmost depth-D cell, then its label; rp's NOTES.md Section 15, since 2026-12-23); `loglik = sum c ln(c / (n v))`, `loocv = sum (c/n)^2/v - 2 c (c-1)/(v n (n-1))`; selection least LOO
 or greatest `loglik - m/tau`, earliest on ties. Floating comparisons: exact for labels and counts; densities
 and volumes to 1e-12 relative (rp's volume is a normalised mantissa-exponent product); path scores to 1e-9
 relative or 1e-12 of the path's scale; a selection is accepted if its state's score is within 1e-9 of the

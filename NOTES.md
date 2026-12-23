@@ -299,7 +299,7 @@ targets, the CRAP gate) and none of its numerics. Deviations are recorded here a
   holds a leaf never changes, so a static binary search over the original leaves answers it.
 
   Path semantics (NOTES.md, Section 5): step 0 is the histogram, each step merges the cherry of least
-  priority ((priority, label) ascending), and the last step is the root. `n_leaves` counts non-empty leaves
+  priority (ties to the leftmost cherry, Section 15), and the last step is the root. `n_leaves` counts non-empty leaves
   and is non-increasing; it does not drop on a lone-leaf merge. `penalty = n_leaves / tau` (Decisions 3);
   the reference's constant `log(e^{1/tau} - 1)` is left out because it does not move the argmax.
   `loocv_score` is NULL when n < 2. `rp_select` takes the least `loocv_score`, or the greatest
@@ -436,8 +436,8 @@ D = 16, SEB limit 10:
 | | reference | rp | result |
 |---|---|---|---|
 | leaves | `quickToLabeled` + `mergeLeavesHistogram` | `rp_histogram(..., threshold := 10)` | 452 leaves, labels and counts identical |
-| SEB path | `backtrackWithNodes`, priority `(count, label)` | `rp_coarsening_path` | 454 steps: `n_leaves` identical, `logLik` / `looL2ErrorApprox` within 1e-9 relative (1e-12 of the path's scale near 0) |
-| SPC path | priority `((1 - c/n) v, label)` | the same histogram with `priority := 'spc'` | 454 steps, identical as above |
+| SEB path | `backtrackWithNodes`, priority `(count, start, label)` | `rp_coarsening_path` | 454 steps: `n_leaves` identical, `logLik` / `looL2ErrorApprox` within 1e-9 relative (1e-12 of the path's scale near 0) |
+| SPC path | priority `((1 - c/n) v, start, label)` | the same histogram with `priority := 'spc'` | 454 steps, identical as above |
 
 So these match the maintained reference exactly: the labels, the midpoint convention (`>= mid` right), the
 first-widest split rule, the SEB leaves, the cherry rule, the merge order with its tie rule (Section 15), and the
