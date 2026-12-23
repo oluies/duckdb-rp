@@ -27,6 +27,8 @@ final class HistogramDensity(root: ExactRootBox, h: LeafHistogram, counts: Seq[(
   private val labels = counts.map(_._1).toArray
   private val cumulative = counts.map(_._2.toDouble / n).scanLeft(0.0)(_ + _).tail.toArray
   private val cells = labels.map(Cells.bounds(root, _))
+  // a cell narrower than the spacing of doubles at its coordinates has lo == hi, and draw would never end
+  require(cells.forall(_.forall { case (lo, hi) => lo < hi }), "HistogramDensity: a cell too narrow to sample in doubles")
 
   def draw(r: Rng): Array[Double] = {
     val u = r.uniform() * cumulative.last

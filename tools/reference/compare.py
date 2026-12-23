@@ -190,8 +190,10 @@ def compare_l1(con: duckdb.DuckDBPyConnection) -> list[str]:
     with (out / "mc.csv").open() as f:
         for a, b, value, stderr in csv.reader(f):
             mine, est, se = ours(a, b), float(value), float(stderr)
-            print(f"  L1 {a}, {b}: rp {mine:.6f}, v0.2.0 Monte Carlo {est:.6f} ± {se:.6f} ({(mine - est) / se:+.2f} SE)")
-            if abs(mine - est) > 4 * se + 1e-9:
+            finite = all(map(math.isfinite, (mine, est, se)))  # NaN compares false: it must not pass the tolerance
+            z = f"{(mine - est) / se:+.2f} SE" if finite and se > 0 else "no standard error"
+            print(f"  L1 {a}, {b}: rp {mine:.6f}, v0.2.0 Monte Carlo {est:.6f} ± {se:.6f} ({z})")
+            if not finite or abs(mine - est) > 4 * se + 1e-9:
                 problems.append(f"L1 {a}, {b}: rp {mine:.6f}, Monte Carlo {est:.6f} ± {se:.6f}")
     return problems
 
