@@ -4,6 +4,7 @@
 #   /demo/       the playground (web/playground, Scala.js + Laminar) with the extension's wasm_eh build for DuckDB
 #                v2.0.0, the release DuckDB-WASM 1.33.1-dev114.0 is built from
 #   /notebook/   the marimo notebook (notebooks/rp_explained.py), run against the linux_amd64 build of the same run
+#   /anomaly/    the anomaly detection notebook (notebooks/anomaly_detection.py), the same way
 # Runs after every successful distribution pipeline on main, with that run's builds, or by hand (the latest one).
 # Only main's current head is deployed: a run for an older commit is skipped, so the site never goes back.
 #
@@ -118,6 +119,12 @@ jobs:
         env:
           RP_EXTENSION: ${{ github.workspace }}/linux/rp.duckdb_extension
         run: uvx marimo@0.25.2 export html --sandbox notebooks/rp_explained.py -o _site/notebook/index.html
+      - name: Download the ODDS datasets for the anomaly detection notebook
+        run: scripts/fetch_odds.sh notebooks/data/odds
+      - name: Run and export the anomaly detection notebook
+        env:
+          RP_EXTENSION: ${{ github.workspace }}/linux/rp.duckdb_extension
+        run: uvx marimo@0.25.2 export html --sandbox notebooks/anomaly_detection.py -o _site/anomaly/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

@@ -55,6 +55,8 @@ jobs:
       - run: GEN=ninja make test_leaks
       # The marimo notebook asserts every formula against this build; a failing cell fails the export.
       - run: GEN=ninja make notebook
+      # The anomaly detection notebook: its assertions check rp's results against k-means and Isolation Forest.
+      - run: GEN=ninja make anomaly
 
   playground:
     name: playground (Scala.js + Laminar tests)

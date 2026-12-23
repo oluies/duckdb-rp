@@ -158,7 +158,8 @@ fn priority(prio: Prio, c: u64, n: u64, k: u32) -> f64 {
     }
 }
 
-/// The coarsening path from `leaves` to the root: the cherry of least priority merged first, ties by label.
+/// The coarsening path from `leaves` to the root: the cherry of least priority merged first, ties to the leftmost
+/// (the least leftmost depth-D cell, then the smaller label, an ancestor before its descendant; NOTES.md Section 15).
 pub fn path(leaves: &[(u128, u64)], n: u64, depth: u32, root: f64, prio: Prio) -> Vec<Step> {
     let mut cur: BTreeMap<u128, u64> = leaves.iter().cloned().collect();
     let snapshot = |cur: &BTreeMap<u128, u64>| {
@@ -184,7 +185,7 @@ pub fn path(leaves: &[(u128, u64)], n: u64, depth: u32, root: f64, prio: Prio) -
             .iter()
             .min_by(|a, b| {
                 let (pa, pb) = (priority(prio, count(**a, &cur), n, depth_of(**a)), priority(prio, count(**b, &cur), n, depth_of(**b)));
-                pa.partial_cmp(&pb).unwrap().then(a.cmp(b))
+                pa.partial_cmp(&pb).unwrap().then(start(**a, depth).cmp(&start(**b, depth))).then(a.cmp(b))
             })
             .unwrap();
         let c = count(p, &cur);
@@ -233,7 +234,7 @@ pub struct FastStep {
 }
 
 /// The coarsening path of `path`, for large leaf sets: the same rules (the cherry of least priority merged first,
-/// ties by label; a node is a cherry when every leaf under it is one of its two children), with a heap of cherries,
+/// ties to the leftmost; a node is a cherry when every leaf under it is one of its two children), with a heap of cherries,
 /// a count of leaves under each node, and running sums of the score terms. Returns the steps and, for each step
 /// after the first, the parent merged.
 pub fn fast_path(leaves: &[(u128, u64)], n: u64, root: f64, prio: Prio) -> (Vec<FastStep>, Vec<u128>) {
@@ -284,13 +285,16 @@ pub fn fast_path(leaves: &[(u128, u64)], n: u64, root: f64, prio: Prio) -> (Vec<
         };
         x.to_bits() // priorities are finite and >= 0, so their bits order like the numbers
     };
-    let mut heap: BinaryHeap<Reverse<(u64, u128)>> = BinaryHeap::new();
+    // ties to the leftmost: the leftmost cell at the deepest leaf's depth orders like the one at depth D
+    let deepest = leaves.iter().map(|(l, _)| depth_of(*l)).max().unwrap_or(0);
+    let leftmost = |p: u128| p << (deepest - depth_of(p));
+    let mut heap: BinaryHeap<Reverse<(u64, u128, u128)>> = BinaryHeap::new();
     let mut pushed: std::collections::HashSet<u128> = std::collections::HashSet::new();
     for &(l, _) in leaves {
         let p = l >> 1;
         if l > 1 && !pushed.contains(&p) && is_cherry(p, &leaf, &under) {
             pushed.insert(p);
-            heap.push(Reverse((prio_of(p, &leaf), p)));
+            heap.push(Reverse((prio_of(p, &leaf), leftmost(p), p)));
         }
     }
     let snap = |count: usize, ll: &Sum, loo: &Sum, llm: &Sum, loom: &Sum| FastStep {
@@ -302,7 +306,7 @@ pub fn fast_path(leaves: &[(u128, u64)], n: u64, root: f64, prio: Prio) -> (Vec<
     };
     let mut steps = vec![snap(leaf.len(), &ll, &loo, &llm, &loom)];
     let mut merges = Vec::new();
-    while let Some(Reverse((_, p))) = heap.pop() {
+    while let Some(Reverse((_, _, p))) = heap.pop() {
         let mut c = 0u64;
         let mut k = 0u64;
         for ch in [2 * p, 2 * p + 1] {
@@ -333,7 +337,7 @@ pub fn fast_path(leaves: &[(u128, u64)], n: u64, root: f64, prio: Prio) -> (Vec<
         let pp = p >> 1;
         if p > 1 && !pushed.contains(&pp) && is_cherry(pp, &leaf, &under) {
             pushed.insert(pp);
-            heap.push(Reverse((prio_of(pp, &leaf), pp)));
+            heap.push(Reverse((prio_of(pp, &leaf), leftmost(pp), pp)));
         }
     }
     (steps, merges)

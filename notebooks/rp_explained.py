@@ -234,8 +234,8 @@ def _(mo):
     mo.md(r"""
     ## 7–9. Coarsening, log-likelihood, LOO-CV
 
-    Merge the **cherry** (a parent whose current leaves are only its children) of least priority, ties by
-    label, until the root. Along the way
+    Merge the **cherry** (a parent whose current leaves are only its children) of least priority, ties to the
+    leftmost cherry, until the root. Along the way
     $\log L = \sum_v \#\boldsymbol{x}_v \log \frac{\#\boldsymbol{x}_v}{n \operatorname{vol}(v)}$, penalty $m/\tau$
     ($m$ = non-empty leaves), and
     $\widehat J = \sum_v \frac{(\#\boldsymbol{x}_v/n)^2}{\operatorname{vol}(v)} - \frac{2 \#\boldsymbol{x}_v (\#\boldsymbol{x}_v - 1)}{\operatorname{vol}(v)\, n (n-1)}$.
@@ -265,7 +265,8 @@ def coarsening_path(leaves, n, depth, root_volume, priority):
         cherries = {lab >> 1 for lab in current if lab > 1 and is_cherry(lab >> 1, current)}
         count = lambda p: current.get(2 * p, 0) + current.get(2 * p + 1, 0)  # noqa: E731
         prio = lambda p: count(p) if priority == "seb" else (1 - count(p) / n) * 2.0 ** -(p.bit_length() - 1)  # noqa: E731
-        p = min(cherries, key=lambda q: (prio(q), q))
+        leftmost = lambda q: q << (depth - (q.bit_length() - 1))  # noqa: E731 - its leftmost depth-D cell
+        p = min(cherries, key=lambda q: (prio(q), leftmost(q), q))
         merged = count(p)
         current.pop(2 * p, None), current.pop(2 * p + 1, None)
         current[p] = merged

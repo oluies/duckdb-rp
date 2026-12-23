@@ -12,3 +12,4 @@ test/python/__pycache__/
 __marimo__/
 __pycache__/
 *.pyc
+notebooks/data/odds/

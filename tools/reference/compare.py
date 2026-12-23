@@ -8,9 +8,9 @@ tools/reference/Compare.scala there with sbt, runs rp on the same points, and co
 
 RP_REFERENCE picks the reference: "sitd" (default), SparksInTheDark at c0a1837, the code the paper's examples
 ran; or "sdt", SparkDensityTree v0.2.0, the same code with the 2026 fixes (CHANGES-2026.md there). With "sdt" a
-third path is reported, the SEB path with the count alone as priority. v0.2.0 breaks ties between cherries left
-to right (fix 7), rp by the smaller label number (NOTES.md, Section 15), so that path is expected to differ; the
-difference is printed and does not fail the comparison.
+third path is compared, the SEB path with the count alone as priority, which leaves ties to v0.2.0's own rule
+(fix 7): the leftmost cherry first, as in rp (NOTES.md, Section 15). The other two paths pass that rule in the
+priority, so they need no fixed tie rule in the reference.
 
 Usage: uv run --python 3.15 --with duckdb==2.0.1 python -I tools/reference/compare.py EXTENSION
 Needs git, sbt and a Java 17: JAVA_HOME_17, else JAVA_HOME, else Homebrew's openjdk@17.
@@ -91,22 +91,6 @@ def leaf_differences(ours: list[tuple[int, int]], ref: list[tuple[int, int]]) ->
     pairs = [f"leaf {k}: {o} vs reference {r}" for k, (o, r) in enumerate(zip(ours, ref)) if o != r]
     extra = [f"{len(ours)} leaves vs reference {len(ref)}"] if len(ours) != len(ref) else []
     return [*pairs[:5], *extra]
-
-
-def tie_report(ours: list[Step], ref: list[Step]) -> str:
-    """The count-only SEB path: how many steps differ from v0.2.0's, and the step LOO-CV picks on each."""
-    differing = len(compare_paths(ours, ref))
-
-    def pick(path: list[Step]) -> str:
-        k = min(range(len(path)), key=lambda i: (path[i].loocv, i))
-        return f"step {k} ({path[k].n_leaves} leaves)"
-
-    if not differing:
-        return "count-only SEB path: identical (no ties between cherries at different depths)"
-    return (
-        f"count-only SEB path: {differing} of {len(ref)} steps differ (ties: rp merges the smaller label, v0.2.0 "
-        f"the leftmost cherry); LOO-CV picks {pick(ours)} with rp's rule, {pick(ref)} with v0.2.0's"
-    )
 
 
 def read_reference_path(path: Path) -> list[Step]:
@@ -191,9 +175,11 @@ def main(extension: str) -> int:
     problems = (
         [] if ours_leaves == ref_leaves else [f"leaves differ: {len(ours_leaves)} vs reference {len(ref_leaves)}"]
     )
+    # the count-only path: its ties are left to the heap at c0a1837, so it is compared only with v0.2.0
+    compared = ("seb", "spc", "seb_plain") if REFERENCE == "sdt" else ("seb", "spc")
     problems += [
         f"{p} path: {msg}"
-        for p in ("seb", "spc")
+        for p in compared
         for msg in compare_paths(ours_paths[p], read_reference_path(WORK / "out" / f"path_{p}.csv"))[:5]
     ]
     print(
@@ -203,8 +189,6 @@ def main(extension: str) -> int:
     )
     for p in problems:
         print(f"  MISMATCH {p}")
-    if REFERENCE == "sdt":  # at c0a1837 the count-only path's ties are left to the heap: not reported there
-        print(f"  NOTE {tie_report(ours_paths['seb_plain'], read_reference_path(WORK / 'out' / 'path_seb_plain.csv'))}")
     print("compare_reference:", "differs" if problems else "identical")
     return 1 if problems else 0
 

@@ -139,7 +139,8 @@ backtracking algorithm, the reference's `backtrackWithNodes`):
   empty sibling. Merging it replaces its children by one leaf.
 - The cherry with the **least priority** is merged first, its priority computed from its own count (the sum of
   its children's) and volume. That is the reverse of splitting the highest priority first. Ties go to the
-  smaller label, as in the reference's tests.
+  leftmost cherry (the one whose leftmost depth-$D$ cell comes first), as in SparkDensityTree v0.2.0, so each
+  merge depends only on the current histogram.
 
 `rp_coarsening_path(h)` lists every state from $s(T)$, the histogram, down to the root. The number of leaves
 never increases along it, and drops by one on a two-leaf merge.
