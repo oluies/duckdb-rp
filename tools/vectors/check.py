@@ -136,7 +136,7 @@ def nonempty(label: int, table: list[list[str]]) -> bool:
                if depth_of(int(t)) >= depth_of(label) and int(c) > 0)
 
 
-def check_trees(con: duckdb.DuckDBPyConnection, thresholds: dict, merge: dict) -> tuple[list[str], dict[str, int]]:
+def check_trees(con: duckdb.DuckDBPyConnection, thresholds: dict, merge: dict) -> tuple[list[str], dict[str, int], list[str]]:
     problems, tally = [], {"agree": 0, "entries off depth D": 0, "atoms at several depths": 0}
     for case in thresholds["cases"]:
         inp = case["input"]
