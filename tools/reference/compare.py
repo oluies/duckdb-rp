@@ -12,6 +12,10 @@ third path is compared, the SEB path with the count alone as priority, which lea
 (fix 7): the leftmost cherry first, as in rp (NOTES.md, Section 15). The other two paths pass that rule in the
 priority, so they need no fixed tie rule in the reference.
 
+With "sdt" rp_l1_distance is also compared (NOTES.md, Section 16) with v0.2.0's L1 evaluator on rp's histograms
+(tools/reference/CompareL1.scala): exactly against the uniform density on the root box, to 1e-12, and by Monte Carlo
+for pairs of histograms, within 4 standard errors.
+
 Usage: uv run --python 3.15 --with duckdb==2.0.1 python -I tools/reference/compare.py EXTENSION
 Needs git, sbt and a Java 17: JAVA_HOME_17, else JAVA_HOME, else Homebrew's openjdk@17.
 """
@@ -120,6 +124,8 @@ def checkout() -> Path:
     (WORK / "driver").mkdir(exist_ok=True)
     (WORK / "project").mkdir(exist_ok=True)
     shutil.copy(ROOT / "tools" / "reference" / "Compare.scala", WORK / "driver" / "Compare.scala")
+    if REFERENCE == "sdt":  # uses l1mde.refined, which only v0.2.0 has
+        shutil.copy(ROOT / "tools" / "reference" / "CompareL1.scala", WORK / "driver" / "CompareL1.scala")
     shutil.copy(ROOT / "tools" / "reference" / "build.sbt", WORK / "build.sbt")
     (WORK / "project" / "build.properties").write_text("sbt.version=1.9.2\n")
     return sitd
@@ -142,6 +148,52 @@ def run_reference(points: Path, out: Path) -> None:
         sys.exit(f"no Java at {JAVA_HOME}: set JAVA_HOME_17 to a Java 17 home")
     env = os.environ | {"JAVA_HOME": JAVA_HOME}
     subprocess.run(["sbt", "-batch", "-error", main], cwd=WORK, env=env, check=True)
+
+
+L1_HISTOGRAMS = {  # name: (points, D, priority, threshold), all on the root box [0, 1]^2
+    "seb": ("pts", 16, "seb", 10),
+    "spc": ("pts", 16, "spc", 0.001),
+    "deep": ("pts2", 40, "seb", 3),
+    "coarse": ("pts2", 8, "seb", 50),
+}
+L1_PAIRS = [("seb", "spc"), ("seb", "deep"), ("deep", "coarse"), ("spc", "coarse")]
+L1_DRAWS = 200_000
+
+
+def compare_l1(con: duckdb.DuckDBPyConnection) -> list[str]:
+    """rp_l1_distance against v0.2.0's L1 evaluator on rp's histograms (CompareL1.scala)."""
+    con.execute(f"""CREATE TABLE pts2 AS SELECT [pow({uniform(10)}, 2), {uniform(11)}] AS x FROM range(5000) r(i)""")
+    for name, (table, depth, prio, threshold) in L1_HISTOGRAMS.items():
+        con.execute(f"""CREATE TABLE l1_{name} AS SELECT rp_histogram(x, {LO}, {HI}, {depth}, priority := '{prio}',
+                        threshold := {threshold}) AS h FROM {table}""")
+    con.execute(f"CREATE TABLE l1_uniform AS SELECT rp_histogram(x, {LO}, {HI}, 16, threshold := 1e18) AS h FROM pts")
+    out = WORK / "out"
+    with (out / "l1_leaves.csv").open("w") as leaves, (out / "l1_sizes.csv").open("w") as sizes:
+        for name in L1_HISTOGRAMS:
+            rows = con.execute(f"SELECT label, count FROM rp_leaves((SELECT h FROM l1_{name}))").fetchall()
+            leaves.writelines(f"{name},{int(lab)},{c}\n" for lab, c in rows)
+            sizes.write(f"{name},{con.execute(f'SELECT h.n FROM l1_{name}').fetchone()[0]}\n")
+    main = " ".join(["runMain rpcheck.CompareL1", "out/l1_leaves.csv", "out/l1_sizes.csv", "0,0",
+                     ",".join(f"{a}:{b}" for a, b in L1_PAIRS), str(L1_DRAWS), "out"])
+    subprocess.run(["sbt", "-batch", "-error", main], cwd=WORK, env=os.environ | {"JAVA_HOME": JAVA_HOME}, check=True)
+
+    def ours(a: str, b: str) -> float:
+        return con.execute(f"SELECT rp_l1_distance(x.h, y.h) FROM l1_{a} x, l1_{b} y").fetchone()[0]
+
+    problems = []
+    with (out / "exact.csv").open() as f:
+        for name, value in csv.reader(f):
+            mine = ours(name, "uniform")
+            print(f"  L1 against the uniform: {name}: rp {mine:.15f}, v0.2.0 {float(value):.15f}")
+            if not math.isclose(mine, float(value), rel_tol=1e-12, abs_tol=1e-12):
+                problems.append(f"L1 {name} against the uniform: rp {mine!r}, v0.2.0 {value}")
+    with (out / "mc.csv").open() as f:
+        for a, b, value, stderr in csv.reader(f):
+            mine, est, se = ours(a, b), float(value), float(stderr)
+            print(f"  L1 {a}, {b}: rp {mine:.6f}, v0.2.0 Monte Carlo {est:.6f} ± {se:.6f} ({(mine - est) / se:+.2f} SE)")
+            if abs(mine - est) > 4 * se + 1e-9:
+                problems.append(f"L1 {a}, {b}: rp {mine:.6f}, Monte Carlo {est:.6f} ± {se:.6f}")
+    return problems
 
 
 def run_rp(con: duckdb.DuckDBPyConnection) -> tuple[list[tuple[int, int]], dict[str, list[Step]]]:
@@ -182,6 +234,8 @@ def main(extension: str) -> int:
         for p in compared
         for msg in compare_paths(ours_paths[p], read_reference_path(WORK / "out" / f"path_{p}.csv"))[:5]
     ]
+    if REFERENCE == "sdt":
+        problems += compare_l1(con)
     print(
         f"compare_reference ({REFERENCE} {COMMIT[:7]}): {N} points, D = {DEPTH}, SEB limit {LIMIT}: "
         f"{len(ref_leaves)} leaves; "

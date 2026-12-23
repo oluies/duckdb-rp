@@ -512,8 +512,23 @@ Implemented 2026-12-23 as designed below: `src/core/rp_distance.cpp` (the merge 
 (the SQL functions; `rp_l1_parts` is a table macro over `rp_l1_parts_list`). `at` is a keyword in DuckDB's SQL, so
 the macro's body quotes it (`"at"`); `at := ...` in a call parses. Tested by `test/sql/rp_l1.test`,
 `test/core/test_distance.cpp` (against a brute force over every depth-M cell), section 12 of the explainer notebook
-(a recursion over the tree) and ephyra's P8 (`model::l1`). Not done: the comparison with v0.2.0 (whether it has a
-function for the L1 distance of two histograms is still to be checked).
+(a recursion over the tree) and ephyra's P8 (`model::l1`).
+
+**Against v0.2.0** (`RP_REFERENCE=sdt make compare_reference`, 2026-12-23). v0.2.0 has no L1 distance between two
+estimates; its `l1mde.refined.L1Evaluator` gives the L1 error of an estimate against a true density, exactly for a
+uniform truth (`exactAgainstUniform`) and by Monte Carlo for any truth it can sample (`monteCarlo`, through
+Scheffé's identity). `tools/reference/CompareL1.scala` rebuilds rp's histograms in v0.2.0 from rp's leaves
+(`LeafHistogram.fromCounts`) on the root box [0, 1)^2, where its `ExactRootBox` cuts the first widest side with ties
+to the lowest axis, as rp does, so a heap code names the same cell. v0.2.0 then does its own geometry
+(`Cells.bounds`). Two checks on four histograms (SEB and SPC at D = 16 on the 3000 points of Section 14, SEB at D =
+40 and D = 8 on 5000 other points):
+
+| | rp | v0.2.0 |
+|---|---|---|
+| against the uniform density on the box, `rp_l1_distance(h, the root alone)` | 0.514775, 0.752146325683594, 1.049328125, 1.079109375 | the same to 5e-15 |
+| four pairs, `rp_l1_distance(a, b)`, against `monteCarlo` with b as the truth (200,000 draws) | 0.242333, 1.253342, 0.591795, 1.222308 | within 1 standard error of each (-0.96 to +0.63) |
+
+The exact check holds rp to 1e-12; the Monte Carlo one only to its standard errors, about 0.1 to 0.2 % here.
 
 A histogram per window (time, site, population) is already one `GROUP BY` away, and `rp_merge_states` adds
 windows exactly. What is missing is a measure of how far two such densities are apart, and where. With it, a
