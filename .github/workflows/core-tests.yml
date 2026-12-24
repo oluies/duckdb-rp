@@ -30,7 +30,10 @@ jobs:
 
   crap:
     name: CRAP < 10 for every C++ function
-    runs-on: macos-latest   # xcrun provides llvm-profdata and llvm-cov
+    # Linux, not macOS: hosted macOS arm64 runners were short enough in December 2026 that this job
+    # was cancelled unstarted ("not acquired by Runner ... after multiple attempts") on most runs.
+    # Nothing in the gate needs macOS; crap.py finds llvm-profdata and llvm-cov on PATH off Darwin.
+    runs-on: ubuntu-latest
     timeout-minutes: 120    # builds an instrumented DuckDB from the submodule
     steps:
       - uses: actions/checkout@v7
@@ -38,6 +41,14 @@ jobs:
           submodules: recursive
       - uses: astral-sh/setup-uv@v10.4.2
       - uses: seanmiddleditch/gha-setup-ninja@v6
+      # The distribution's clang and llvm together, so the profile format clang writes is the one
+      # llvm-profdata reads; `llvm` provides the unversioned llvm-profdata and llvm-cov.
+      - name: clang and LLVM's coverage tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang llvm
+          clang++ --version | head -1
+          llvm-profdata --version | head -2
       - run: make crap
 
   interrupt:
