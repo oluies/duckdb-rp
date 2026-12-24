@@ -5,7 +5,10 @@
 #                v2.0.0, the release DuckDB-WASM 1.33.1-dev114.0 is built from
 #   /notebook/   the marimo notebook (notebooks/rp_explained.py), run against the linux_amd64 build of the same run
 #   /anomaly/    the anomaly detection notebook (notebooks/anomaly_detection.py), the same way
-# Runs after every successful distribution pipeline on main, with that run's builds, or by hand (the latest one).
+# Runs after every distribution pipeline on main whose two builds it uses (wasm_eh for v2.0.0, linux_amd64 for v2.0.1)
+# passed, or by hand (the latest such run). Each artifact is uploaded only after its build's tests pass, so the two
+# artifacts are those builds' verdict. Any job that failed blocks the deploy; a job that was cancelled does not: macOS
+# runners went unassigned on 2026-12-23 ("not acquired by Runner"), failing three main runs whose builds were fine.
 # Only main's current head is deployed: a run for an older commit is skipped, so the site never goes back.
 #
 name: Pages
@@ -28,12 +31,45 @@ concurrency:
 
 jobs:
   check:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' ||
+      github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
     outputs:
       latest: ${{ steps.head.outputs.latest }}
+      run_id: ${{ steps.run.outputs.id }}
+      sha: ${{ steps.run.outputs.sha }}
     steps:
+      - name: Find the distribution run, and check it has both builds and no failed job
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          usable() {
+            arts=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$1/artifacts" \
+              --jq '.artifacts[] | select(.expired | not) | .name')
+            for a in rp-v2.0.0-extension-wasm_eh rp-v2.0.1-extension-linux_amd64; do
+              if ! grep -qx "$a" <<< "$arts"; then echo "::notice::Run $1 has no $a artifact."; return 1; fi
+            done
+            failed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$1/jobs" \
+              --jq '.jobs[] | select(.conclusion == "failure") | .name')
+            if [ -n "$failed" ]; then echo "::notice::Run $1 has failed jobs: ${failed//$'\n'/, }"; return 1; fi
+          }
+          if [ -n "$RUN_ID" ]; then
+            usable "$RUN_ID" || exit 0
+          else
+            while read -r id sha; do
+              if usable "$id"; then RUN_ID=$id; RUN_SHA=$sha; break; fi
+            done < <(gh run list -R "$GITHUB_REPOSITORY" --workflow MainDistributionPipeline.yml --branch main \
+              --status completed --limit 20 --json databaseId,headSha -q '.[] | "\(.databaseId) \(.headSha)"')
+            if [ -z "$RUN_ID" ]; then echo "::error::No usable distribution run among main's last 20."; exit 1; fi
+          fi
+          echo "id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
       - id: head
+        if: steps.run.outputs.id != ''
         env:
           GH_TOKEN: ${{ github.token }}
           BUILT: ${{ github.event.workflow_run.head_sha }}
@@ -53,28 +89,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-      - name: Find the distribution run
-        id: run
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          if [ -z "$RUN_ID" ]; then
-            RUN_ID=$(gh run list -R "$GITHUB_REPOSITORY" --workflow MainDistributionPipeline.yml --branch main \
-              --status success --limit 1 --json databaseId -q '.[0].databaseId')
-          fi
-          echo "id=$RUN_ID" >> "$GITHUB_OUTPUT"
+          ref: ${{ needs.check.outputs.sha }}
       - uses: actions/download-artifact@v8
         with:
           name: rp-v2.0.0-extension-wasm_eh
-          run-id: ${{ steps.run.outputs.id }}
+          run-id: ${{ needs.check.outputs.run_id }}
           github-token: ${{ github.token }}
           path: wasm
       - uses: actions/download-artifact@v8
         with:
           name: rp-v2.0.1-extension-linux_amd64
-          run-id: ${{ steps.run.outputs.id }}
+          run-id: ${{ needs.check.outputs.run_id }}
           github-token: ${{ github.token }}
           path: linux
       - uses: astral-sh/setup-uv@v10.4.2
