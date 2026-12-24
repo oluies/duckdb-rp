@@ -131,21 +131,21 @@ best of the four methods in bold:
 
 | dataset | columns | rp | rp ensemble | k-means, k = 20 | Isolation Forest | rp, clean | rp ensemble, clean | k-means, clean | Isolation Forest, clean |
 |---|---|---|---|---|---|---|---|---|---|
-| annthyroid | 6 | 0.66 | 0.74 | 0.66 | **0.82** | 0.84 | 0.90 | 0.80 | **0.92** |
-| cardio | 21 | 0.65 | 0.87 | 0.75 | **0.94** | 0.91 | **0.97** | 0.96 | 0.96 |
-| cover | 10 | 0.73 | **0.98** | 0.93 | 0.88 | 0.96 | **0.99** | 0.97 | 0.87 |
+| annthyroid | 6 | 0.66 | 0.70 | 0.66 | **0.82** | 0.84 | 0.86 | 0.80 | **0.92** |
+| cardio | 21 | 0.65 | 0.87 | 0.75 | **0.94** | 0.91 | **0.96** | **0.96** | **0.96** |
+| cover | 10 | 0.73 | 0.90 | **0.92** | 0.88 | 0.96 | 0.95 | **0.97** | 0.87 |
 | http | 3 | 0.05 | 0.99 | 0.09 | **1.00** | 0.99 | **1.00** | **1.00** | 0.99 |
 | Ionosphere | 32 | 0.80 | **0.92** | 0.89 | 0.84 | 0.91 | **0.98** | **0.98** | 0.92 |
-| mammography | 6 | 0.85 | 0.83 | 0.79 | **0.86** | **0.88** | 0.87 | 0.87 | **0.88** |
-| musk | 166 | 0.89 | 0.99 | 0.78 | **1.00** | 0.96 | **1.00** | **1.00** | 0.97 |
+| mammography | 6 | 0.85 | 0.84 | 0.79 | **0.86** | **0.88** | **0.88** | 0.87 | **0.88** |
+| musk | 166 | 0.89 | **1.00** | 0.78 | **1.00** | 0.96 | **1.00** | **1.00** | 0.97 |
 | PageBlocks | 10 | 0.79 | **0.91** | 0.80 | 0.90 | 0.91 | 0.94 | **0.95** | 0.92 |
-| satellite | 36 | 0.47 | **0.74** | 0.65 | 0.67 | 0.83 | 0.85 | **0.86** | 0.80 |
-| satimage-2 | 36 | 0.43 | **0.99** | 0.85 | **0.99** | 0.96 | **1.00** | **1.00** | 0.99 |
-| shuttle | 9 | 0.65 | 0.98 | 0.54 | **1.00** | 0.99 | **1.00** | 0.99 | **1.00** |
-| smtp | 3 | **0.94** | 0.88 | 0.89 | 0.90 | **0.93** | 0.87 | 0.86 | 0.91 |
-| thyroid | 6 | 0.91 | 0.96 | 0.91 | **0.98** | 0.95 | 0.98 | 0.97 | **0.99** |
-| Wilt | 5 | **0.47** | 0.38 | 0.37 | 0.45 | **0.55** | 0.42 | 0.41 | 0.51 |
-| **mean** | | 0.66 | **0.87** | 0.71 | **0.87** | 0.90 | **0.91** | 0.90 | 0.90 |
+| satellite | 36 | 0.47 | **0.72** | 0.65 | 0.67 | 0.83 | 0.84 | **0.86** | 0.80 |
+| satimage-2 | 36 | 0.43 | **1.00** | 0.85 | 0.99 | 0.96 | **1.00** | **1.00** | 0.99 |
+| shuttle | 9 | 0.65 | 0.99 | 0.54 | **1.00** | 0.99 | 0.99 | 0.99 | **1.00** |
+| smtp | 3 | **0.94** | 0.88 | 0.89 | 0.90 | **0.93** | 0.89 | 0.86 | 0.90 |
+| thyroid | 6 | 0.91 | 0.95 | 0.91 | **0.98** | 0.95 | 0.98 | 0.97 | **0.99** |
+| Wilt | 5 | **0.47** | 0.35 | 0.37 | 0.45 | **0.55** | 0.40 | 0.41 | 0.51 |
+| **mean** | | 0.66 | 0.86 | 0.71 | **0.87** | 0.90 | **0.91** | 0.90 | 0.90 |
 
 Fitted on all rows, one rp histogram is the weakest. A histogram counts whatever is in the rows it is fitted on,
 and where the anomalies come in groups of near or exact copies they form dense leaves of their own. In http the
@@ -154,31 +154,38 @@ tree on a sample of 256 rows, so a group of copies is small in every tree.
 
 ### An ensemble of small histograms
 
-The rp ensemble takes the same way out: 20 histograms, each fitted on 256 rows drawn at random, and the score of a
-row is the mean of its $-\ln$ density over the 20. Three details make it work:
+The rp ensemble takes the same way out: 50 histograms, each fitted on 256 rows drawn at random (or on all the rows,
+where there are fewer), and the score of a row is the mean of its $-\ln$ density over the 50. Four details make it
+work:
 
-- **A depth limit that grows with the sample**: D = 20 for 256 rows. Copies cannot be split apart, so without the
-  limit their leaf reaches depth 100, and its density swamps the mean. Isolation Forest limits each tree's height
-  to log2(256) = 8 for the same reason.
+- **A fixed depth limit**: D = 20, for samples of 256 rows. Copies cannot be split apart, so without the limit their
+  leaf reaches the depth limit (100 in the notebook's single histogram), and its density swamps the mean.
 - **A random box per histogram**: [-u, 2 - u) on each axis of the unit cube, with u uniform, so the midpoints fall in
-  a different place in each histogram. At D = 16 this step raised the mean from 0.75 to 0.86; permuting the columns at
-  random instead added nothing.
+  a different place in each histogram. At D = 16 this step raised the mean from 0.75 to 0.86.
+- **A random column order per histogram**: rp splits equal sides in column order, so at depth 20 a histogram splits
+  at most 20 columns. Without the random order the ensemble ignored every column after the 20th: on musk, 146 of
+  166. It changes the mean little, but it lets a row that is unusual only in a late column stand out.
 - **Empty regions graded by their size**: rp keeps only non-empty leaves, so a row in an empty region has density
-  0, and with 256 rows a third of the normal rows fall in one. Such a row gets the empty cell it falls in instead,
-  one level below the deepest node of the tree on its path: a pseudo-density of 0.5 / (256 vol(cell)).
+  0; with 256 rows that is about 6 to 9% of the normal rows in each histogram. Such a row gets the empty cell it
+  falls in instead, one level below the deepest node of the tree on its path: a pseudo-density of
+  0.5 / (n vol(cell)), with n the rows the histogram was fitted on.
 
-Fitted on all rows, the ensemble averages 0.87, against 0.66 for one histogram and 0.87 for Isolation Forest, and it
-scores http 0.99. That is one random seed. Over three seeds the ensemble averaged 0.856 to 0.868 and Isolation
-Forest 0.873 to 0.879, so Isolation Forest stays slightly ahead. The ensemble is clearly better on cover, Ionosphere
-and satellite, and worse on Wilt, annthyroid and cardio. Fitted on clean rows it averages 0.91. The notebook's
-`rp_ensemble_scores` is the implementation, in SQL calls from Python.
+Fitted on all rows, the ensemble averages 0.86, against 0.66 for one histogram and 0.87 for Isolation Forest, and it
+scores http 0.99. That is one random seed. Over three seeds the ensemble averaged 0.859 to 0.864 and Isolation
+Forest 0.873 to 0.879, so Isolation Forest stays slightly ahead. At every seed the ensemble is better on cover,
+Ionosphere and satellite, and worse on annthyroid, Wilt, cardio, mammography, thyroid and smtp. Fitted on clean
+rows it averages 0.91. It relies on the sampling as Isolation Forest does: a group of copies that is more than
+about 1/256 of the rows still has several members in every sample and forms a dense leaf (with 2% copies of one
+point in a planted example, the ensemble's AUC on them was 0.03). The notebook's `rp_ensemble_scores` is the implementation,
+in SQL calls from Python.
 
 Fitted on clean rows, the methods have about the same mean, and each is the best on some datasets. rp goes from
 0.05 to 0.99 on http. On the five datasets with more than 10 columns, 5 principal components and the
 reconstruction error, as in the PCA section, raise rp's mean from 0.65 to 0.84 unsupervised and from 0.92 to 0.93
 with clean training.
 
-So fit on rows known to be normal. When there are none, use the ensemble, or Isolation Forest, which is still
-slightly better on these datasets.
-rp's reasons to be used are elsewhere: it runs in SQL over data of any size, its models merge exactly across
-partitions, and its densities can be read and checked leaf by leaf.
+So fit on rows known to be normal. Then one histogram keeps rp's other strengths: it runs in SQL over data of any
+size, its models merge exactly across partitions, and its densities can be read and checked leaf by leaf. When there
+are no clean rows, use the ensemble or Isolation Forest, which is slightly better on these datasets. The ensemble
+still runs in SQL, but its models have different boxes and no cells, so they do not merge, and a row in an empty
+region is scored from the size of that region, not from a leaf.

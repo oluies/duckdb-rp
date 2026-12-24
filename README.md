@@ -62,10 +62,10 @@ Three [marimo](https://marimo.io) notebooks in `notebooks/` run against the buil
 `rp_explained.py` recomputes every formula in Python and asserts it against the extension. CI runs it
 (`make notebook`), and the docs site publishes it.
 
-`anomaly_detection.py` scores rows by their rp density (one histogram, or an ensemble of small ones) and compares
-that with k-means and Isolation Forest from 2 to 50 dimensions, with PCA first, and on 14 ODDS datasets
-(`make odds_data` downloads them); its assertions check the main results (`make anomaly`, in CI without the ODDS
-datasets, and on the [docs site](https://oluies.github.io/duckdb-rp/anomaly-detection/)).
+`anomaly_detection.py` scores rows by their rp density and compares that with k-means and Isolation Forest from 2
+to 50 dimensions, with PCA first, and on 14 ODDS datasets (`make odds_data` downloads them), where an ensemble of
+small rp histograms joins the comparison; its assertions check the main results (`make anomaly`, in CI without
+the ODDS datasets, and on the [docs site](https://oluies.github.io/duckdb-rp/anomaly-detection/)).
 
 `sparkdensitytree_examples.py` runs the [SparkDensityTree-examples](https://github.com/lamastex/SparkDensityTree-examples/tree/main/notebooks)
 notebooks on rp with their settings and puts the results they printed next to rp's (`make examples`, about 3
