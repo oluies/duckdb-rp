@@ -510,13 +510,14 @@ are compared with those published choices, so a disagreement there is not by its
 
 SparkDensityTree v0.2.0 keeps JSON test vectors in `src/test/resources/l1mde/vectors` that its Scala library, its
 Haskell reference and the Lean library ProveDog (whose `vectorwriter` writes them) must match byte for byte. They
-use exact numbers: dyadics `m 2^k`, never floats. Of the twelve sets, three describe something rp computes;
-`scripts/fetch_vectors.sh` downloads those three at the v0.2.0 commit, SHA-256 checked, and
+use exact numbers: dyadics `m 2^k`, never floats. Of the twelve sets, four describe something rp computes;
+`scripts/fetch_vectors.sh` downloads those four at the v0.2.0 commit, SHA-256 checked, and
 `tools/vectors/check.py` runs rp on them (CI runs `make vectors` in the notebook job).
 
 | set | kinds | in rp |
 |---|---|---|
 | `L0/label` | the heap code of a point's depth-D cell on an exact root box | `rp_cell(x, lo, hi, D)` |
+| `L0/root-box` | the root box of a hull: `R` (Dfn-RootBoxR), `Rplus`, `centred` | `rp_root_box(mins, maxs, kind)`, kinds `R` and `centred` (Section 18) |
 | `L1/thresholds` | `sStar` (the leaves of the threshold paving of a depth-D count table with a count limit), `thresholdPaving` (its split nodes) | `rp_histogram`'s SEB tree, `threshold :=` the limit |
 | `L1/merge` | `thresholdLeaves`, the same tree's leaves with their counts | the same |
 
@@ -524,17 +525,20 @@ The tree sets give labels and counts, no points. A label names a node of the bin
 dimension, so each count becomes points at the centre of its depth-D cell of [0, 1] and rp builds the tree. Their
 leaves include empty cells, rp keeps only non-empty ones (Section 4), so rp's leaves are compared with the non-empty
 ones; the split nodes are the same set in both. Left out: the cases with table entries off depth D (2) and walks
-whose atoms lie at several depths (14), which have no rp counterpart, and every other set: v0.2.0's exact number
-system, root boxes from a hull, the partitioned merge walk, the splitting queue with a leaf cap, collation.
+whose atoms lie at several depths (14), which have no rp counterpart; in `L0/root-box`, the root box `R+` of the
+streaming bursts (28) and hulls whose bounds are not doubles (4); and every other set: v0.2.0's exact number system,
+the partitioned merge walk, the splitting queue with a leaf cap, collation.
 
-Results (2026-12-23):
+Results (2026-12-23; `L0/root-box` 2026-12-24):
 
 | | agree | not compared | as expected otherwise | disagree |
 |---|---|---|---|---|
 | `L0/label`, 273 cases | 214 | 0 | 54 on the upper face; 5 below double resolution | 0 |
+| `L0/root-box`, 84 cases | 52 | 32 | | 0 |
 | trees, 64 cases | 48 | 16 | | 0 |
 
-With the count limit off by one the checker fails (18 tree cases), so it does test the trees.
+With the count limit off by one the checker fails (18 tree cases), so it does test the trees; with the root box's
+kinds swapped it fails on 40 root-box cases.
 
 **The upper face.** v0.2.0's root box is half-open, `[lo, hi)`; rp's is closed (Decisions 1: "The root box is
 closed `[lo, hi]`"). A point on an upper face is `NotInRoot` there and has a label in rp. 54 cases; a convention, not a

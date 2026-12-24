@@ -54,7 +54,7 @@ help:
 	@echo "make notebook         - the marimo notebook against this build, exported to build/notebook/index.html"
 	@echo "make anomaly          - the anomaly detection notebook against this build, to build/anomaly/index.html"
 	@echo "make odds_data        - download the 14 ODDS datasets for the notebook's real-data section"
-	@echo "make vectors          - against SparkDensityTree v0.2.0's shared test vectors (labels, SEB trees)"
+	@echo "make vectors          - against SparkDensityTree v0.2.0's shared test vectors (labels, root boxes, SEB trees)"
 	@echo "make compare_reference - against the SparksInTheDark reference (sbt, Spark, Java 17; manual);"
 	@echo "                         RP_REFERENCE=sdt against SparkDensityTree v0.2.0 (the 2026 fixes)"
 	@echo "make examples         - the SparkDensityTree-examples notebooks on rp, to build/examples/index.html (manual)"
@@ -80,8 +80,9 @@ test_leaks: release
 compare_reference: release
 	$(REFERENCE_PYTHON) tools/reference/compare.py $(EXTENSION_BINARY)
 
-# rp against SparkDensityTree v0.2.0's shared test vectors (NOTES.md, Section 17): rp_cell against L0/label, the SEB
-# tree against L1/thresholds and L1/merge. Downloads the three files (pinned, SHA-256 checked) into build/vectors.
+# rp against SparkDensityTree v0.2.0's shared test vectors (NOTES.md, Section 17): rp_cell against L0/label,
+# rp_root_box against L0/root-box, the SEB tree against L1/thresholds and L1/merge. Downloads the four files
+# (pinned, SHA-256 checked) into build/vectors.
 .PHONY: vectors
 vectors: release
 	scripts/fetch_vectors.sh build/vectors

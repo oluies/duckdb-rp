@@ -22,6 +22,7 @@ set(EXTENSION_SOURCES
     src/core/rp_tree.cpp
     src/core/rp_format.cpp
     src/core/rp_coarsen.cpp
+    src/core/rp_rootbox.cpp
     # bindings on the stable C API (duckdb.h)
     src/functions/rp_cell.cpp
     src/functions/rp_struct.cpp
@@ -29,6 +30,7 @@ set(EXTENSION_SOURCES
     src/functions/rp_settings.cpp
     src/functions/rp_density.cpp
     src/functions/rp_leaves.cpp
+    src/functions/rp_root_box.cpp
     # C++ API: entry point
     src/cpp/rp_extension.cpp
     src/cpp/rp_histogram.cpp

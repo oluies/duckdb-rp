@@ -101,4 +101,25 @@ bool CellOf(const Paving &p, const double *x, double *work, Label *out);
 //! Decimal digits of a label (for tests and messages).
 std::string ToString(const Label &l);
 
+//! The root box from a sample's hull (NOTES.md, Section 18; SparkDensityTree v0.2.0's ExactRootBox.rootOf):
+//! power-of-two sides, so every midpoint below it is a double until a cell is finer than the data's resolution.
+enum class RootKind {
+	//! Dfn-RootBoxR: per axis, K the least integer with 2^K > max - min (a constant axis: the exponent of ulp(min)),
+	//! corner 2^K floor(min / 2^K), side 2^K, doubled once if max >= corner + 2^K.
+	R,
+	//! The sub-box of the centred cube [-2^K, 2^K)^d at the common ancestor of the hull's two corner units (the
+	//! cells of side 1 holding min and max): under it the boxes of separate samples nest.
+	Centred
+};
+
+struct RootBox {
+	std::vector<double> lo, hi;
+	//! The least depth at which every cell side is at most 1: the sum of max(side exponent, 0).
+	int unit_depth = 0;
+};
+
+//! The root box of the hull prod_j [mins[j], maxs[j]], computed exactly. Throws Error for d < 1, a non-finite
+//! bound, mins[j] > maxs[j], or a box whose bounds are not doubles. The hull's maximum lies strictly inside it.
+RootBox RootBoxOfHull(const double *mins, const double *maxs, int d, RootKind kind);
+
 } // namespace rp

@@ -19,7 +19,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 	Connection connection(loader.GetDatabaseInstance());
 	auto con = reinterpret_cast<duckdb_connection>(&connection);
 	if (!rp_register_settings(con) || !rp_register_cell(con) || !rp_register_blob(con) || !rp_register_density(con) ||
-	    !rp_register_leaves(con)) {
+	    !rp_register_leaves(con) || !rp_register_root_box(con)) {
 		throw InternalException("rp: failed to register the C-API functions");
 	}
 	RegisterHistogram(loader);
