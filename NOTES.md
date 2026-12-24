@@ -554,3 +554,74 @@ exactly, though every point of one double value still lands in one cell, so coun
 consistent within rp and with the old reference. Exact labels in rp would compare x with the midpoint exactly once
 it is not a double (v0.2.0's Lem-CellIndex: the index `floor((x - lo) 2^P / w)` in integers); the labels would then
 change only below double resolution. Open: not decided.
+
+## 18. Root boxes and depth for heavy tails (SparkDensityTree v0.2.0, arms A, B, C)
+
+Read at the v0.2.0 commit (`build/reference-sdt/sitd`, from `make compare_reference RP_REFERENCE=sdt`):
+`ExactLabel.scala` (Dfn-RootBoxR, the unit depth, the centred cube), `EBHarness.scala` (the arms),
+`EBTruths.scala` (the map of arm C). The book's results named there: Cor-CoarsenEvery, Cor-CoarsenHull,
+Cor-Transform.
+
+A note on names. v0.2.0's "frame of forests" is something else: axis-rule pavings (a data-chosen split axis per
+node, `AxisRule`, `ArpCode`) and a union search over several candidate arms (`UnionSearch`, `XSelection`). This
+section is about the root box and the depth, one root box per arm, which is what rp lacks for heavy tails and
+unbounded data. Each arm is a single root box, so none of A, B, C needs a frame dimension in the histogram STRUCT
+or a new BLOB format; those would come with the union search, and even it picks one arm's estimate.
+
+**The root box R (Dfn-RootBoxR).** Around the sample's hull `prod_j [m_j, M_j]`: `K_j` is the least integer with
+`2^K_j > M_j - m_j` (on a constant axis the exponent of `ulp(m_j)`), the corner is `a_j = 2^K_j floor(m_j / 2^K_j)`,
+and the side is `2^K_j`, doubled once if `M_j >= a_j + 2^K_j`. So every side is a power of two, every corner lies on
+the grid of its side, and the hull's maximum lies strictly inside: no sample point is on an upper face. The split
+order stays the first widest side, ties to the lowest index (rp's Section 2). Variants: `R+` (`max(K_j, 0)`, for
+the streaming bursts) and the centred cube `C_K`, the sub-box of `[-2^K, 2^K)^d` at the common ancestor of the
+hull's corner units. Below its first `d` splits every cell of `C_K` is on R^d's dyadic grid, so the boxes of
+different samples nest.
+
+**The unit depth L.** `L = sum_j max(K_j', 0)`, `K_j'` the side exponents of R: the least depth at which every cell
+side is at most 1 (`unitDepth`).
+
+**The arms.** `D' = ceil(c log2 n)`, the count limit `ceil(n^alpha)` (the examples use `c = 1` or `2`,
+`alpha = 0.5`).
+
+| arm | root | depth | data |
+|---|---|---|---|
+| A | R | `L + D'`, counted from the unit scale (Cor-CoarsenEvery) | as given |
+| B | R | `D'`, counted from the root (Cor-CoarsenHull) | as given |
+| C | `[-1, 1)^d` | `d + D'` (its unit depth is `d`) | `t(x) = x / (1 + abs(x))` per coordinate (Cor-Transform) |
+
+A carries the consistency guarantee for any density, heavy-tailed and exploding ones included. B is the contrast
+that should not converge on heavy tails: a fixed depth from a root that grows with the sample. Today rp is B, with
+the box and the depth chosen by the user. Under C the estimate is the histogram's image:
+`f(x) = h(t(x)) prod_j (1 + abs(x_j))^-2`, `h` the histogram's height on `t`'s image.
+
+**What that means for rp.**
+
+- No new tree code. A and C are choices of `lo`, `hi`, `D` and `threshold`, and for C a map of the data and of the
+  density. The count limit is rp's SEB `threshold` as it stands: `make vectors` (Section 17) matches the threshold
+  pavings with `threshold :=` the limit.
+- Labels are exact on R. With power-of-two sides and dyadic corners every midpoint `(lo + hi) / 2` is a double, so
+  rp's labels are v0.2.0's exact ones until a cell side falls below the coordinates' ulp (Section 17). That is why
+  v0.2.0's check (iii) finds the published `quickToLabeled` exact on arms A and B.
+- The closed box changes nothing on R's sample, since no point is on an upper face. Under C, `t(x)` rounds to
+  exactly `1.0` once `abs(x)` is above about `2^53`. v0.2.0's half-open `[-1, 1)` then refuses the point; rp's
+  closed box puts it in the right-most cell.
+- **The depth limit.** `D <= 127` (Section 1). Arm A's `L + D'` passes it on wide hulls in several dimensions: ten
+  axes with sides of `2^20` give `L = 200`. Arm A in general needs the BIT or BLOB labels of Section 1's TODO.
+  Arm C's `d + D'` stays below 127 well into high dimensions (`d = 50`, `n = 10^9`, `c = 1`: 80).
+- Two passes. R needs the hull before any label; `rp_histogram` is one aggregate pass with `lo` and `hi` given.
+  Arm C needs no hull: `lo = -1`, `hi = 1`, `D = d + D'`.
+- Merging. `rp_merge_states` needs one geometry, but R depends on the sample, so the R of two samples differ in
+  general. The centred `C_K` is the root under which separate samples' boxes nest.
+
+**A proposal (open: not decided).**
+
+1. A scalar `rp_root_box(mins, maxs [, kind := 'R' | 'centred'])` returning `STRUCT(lo, hi, unit_depth)`, computed
+   exactly (`frexp`, no floating `log2`), for a two-step SQL recipe: `min`/`max`, then `rp_histogram` with that
+   box, `D := unit_depth + ceil(c log2 n)` and `threshold := ceil(n^alpha)`.
+2. Arm C as a documented recipe first (the map in SQL, and the Jacobian on `rp_density`'s output); a named
+   `transform` option only if the recipe proves awkward.
+3. Later: `root := 'hull'` on `rp_histogram_stream`, which already runs its query and can make both passes; labels
+   past depth 127 for arm A.
+
+Verify against v0.2.0's `EBHarness` runs (`docs/EXAMPLES.md`, heavy-tailed and exploding truths, arms A, B, C), as
+the examples notebook does for the published choices.
