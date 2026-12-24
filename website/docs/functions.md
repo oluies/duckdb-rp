@@ -29,8 +29,8 @@ dimension mismatch, a box with `lo >= hi`, or D outside 0..127.
 
 `rp_root_box(mins DOUBLE[], maxs DOUBLE[] [, kind VARCHAR]) -> STRUCT(lo DOUBLE[], hi DOUBLE[], unit_depth INTEGER)`:
 the root box of a sample's hull, as SparkDensityTree v0.2.0 builds it, computed exactly. Every side is a power of two
-and every corner lies on the grid of its side, so every midpoint below the box is a double until a cell is finer
-than the data's resolution. The hull's maximum lies strictly inside the box. `unit_depth` is the least depth at
+and every corner lies on the grid of its side or of half its side (the hull [3, 4] gives [2, 6)), so every midpoint
+below the box is a double until a cell is finer than the data's resolution. The hull's maximum lies strictly inside the box. `unit_depth` is the least depth at
 which every cell side is at most 1.
 
 - `kind = 'R'` (the default). Per axis, K is the least integer with 2^K > max - min (on a constant axis, the

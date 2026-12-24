@@ -575,7 +575,8 @@ or a new BLOB format; those would come with the union search, and even it picks 
 **The root box R (Dfn-RootBoxR).** Around the sample's hull `prod_j [m_j, M_j]`: `K_j` is the least integer with
 `2^K_j > M_j - m_j` (on a constant axis the exponent of `ulp(m_j)`), the corner is `a_j = 2^K_j floor(m_j / 2^K_j)`,
 and the side is `2^K_j`, doubled once if `M_j >= a_j + 2^K_j`. So every side is a power of two, every corner lies on
-the grid of its side, and the hull's maximum lies strictly inside: no sample point is on an upper face. The split
+the grid of its side or, where the side was doubled, of half its side (the hull `[3, 4]` gives `[2, 6)`), and the
+hull's maximum lies strictly inside: no sample point is on an upper face. The split
 order stays the first widest side, ties to the lowest index (rp's Section 2). Variants: `R+` (`max(K_j, 0)`, for
 the streaming bursts) and the centred cube `C_K`, the sub-box of `[-2^K, 2^K)^d` at the common ancestor of the
 hull's corner units. Below its first `d` splits every cell of `C_K` is on R^d's dyadic grid, so the boxes of
