@@ -1,10 +1,11 @@
 """rp against the shared test vectors of SparkDensityTree v0.2.0 and ProveDog (NOTES.md, Section 17).
 
 The vectors (src/test/resources/l1mde/vectors in SparkDensityTree, written by ProveDog's vectorwriter) are the
-contract its Scala library, its Haskell reference and the Lean proofs must meet byte for byte. Three sets describe
+contract its Scala library, its Haskell reference and the Lean proofs must meet byte for byte. Four sets describe
 something rp computes:
 
   - L0/label.json: the heap code of a point's depth-D cell on an exact root box, against rp_cell;
+  - L0/root-box.json, kinds R and centred: the root box of a hull, against rp_root_box;
   - L1/thresholds.json, kinds sStar and thresholdPaving: the threshold paving S*_D of a depth-D count table with a
     count limit (its leaves, its split nodes), against rp_histogram's SEB tree with threshold := the limit;
   - L1/merge.json, kind thresholdLeaves with every atom at one depth: the same tree's leaves with their counts.
@@ -109,6 +110,43 @@ def check_labels(con: duckdb.DuckDBPyConnection, vectors: dict) -> tuple[list[st
     return problems, tally, limited
 
 
+def check_root_boxes(con: duckdb.DuckDBPyConnection, vectors: dict) -> tuple[list[str], dict[str, int], list[str]]:
+    """L0/root-box, kinds R and centred: rp_root_box(mins, maxs, kind) gives the vector's box exactly, and its
+    unit depth. R+ (the bursts' variant) has no rp counterpart; a refusal is an error in rp."""
+    problems, tally = [], {"agree": 0, "R+ (not in rp)": 0, "not doubles": 0}
+    for case in vectors["cases"]:
+        inp = case["input"]
+        if inp["kind"] == "Rplus":
+            tally["R+ (not in rp)"] += 1
+            continue
+        mins = [as_double(dyadic(lo)) for lo, _ in inp["hull"]]
+        maxs = [as_double(dyadic(hi)) for _, hi in inp["hull"]]
+        if any(v is None for v in mins + maxs):  # the case needs numbers that are not doubles
+            tally["not doubles"] += 1
+            continue
+        try:
+            got = con.execute("SELECT b.lo, b.hi, b.unit_depth FROM "
+                              "(SELECT rp_root_box($1::DOUBLE[], $2::DOUBLE[], $3) b)", [mins, maxs, inp["kind"]]).fetchone()
+        except duckdb.Error as e:
+            got = f"error: {str(e).splitlines()[0]}"
+        if "refusal" in case:
+            if isinstance(got, str):
+                tally["agree"] += 1
+            else:
+                problems.append(f"{case['id']}: rp_root_box {got}, vector refuses ({case['refusal']['kind']})")
+            continue
+        box = case["output"]["box"]
+        lo = [dyadic(c) for c in box["corners"]]
+        exps = [int(e) for e in box["exponents"]]
+        want = (lo, [c + Fraction(2) ** e for c, e in zip(lo, exps, strict=True)], sum(max(e, 0) for e in exps))
+        if not isinstance(got, str) and ([Fraction(v) for v in got[0]], [Fraction(v) for v in got[1]], got[2]) == want:
+            tally["agree"] += 1
+        else:
+            problems.append(f"{case['id']}: rp_root_box {got}, vector lo {[str(v) for v in want[0]]} "
+                            f"hi {[str(v) for v in want[1]]} unit depth {want[2]}")
+    return problems, tally, []
+
+
 def histogram(con: duckdb.DuckDBPyConnection, table: list[list[str]], depth: int, cap: float):
     """rp's SEB tree of a depth-D count table: count points at the centre of each depth-D cell of [0, 1]."""
     points = [((int(lab) - (1 << depth)) + 0.5) / (1 << depth) for lab, c in table for _ in range(int(c))]
@@ -180,6 +218,7 @@ def main(extension: str, vectors_dir: str) -> int:
     load = lambda name: json.loads((root / name).read_text())  # noqa: E731
     results = {
         "L0/label": check_labels(con, load("L0/label.json")),
+        "L0/root-box": check_root_boxes(con, load("L0/root-box.json")),
         "L1/thresholds + merge": check_trees(con, load("L1/thresholds.json"), load("L1/merge.json")),
     }
     failed = False

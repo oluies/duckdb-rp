@@ -127,12 +127,45 @@ static void TestValidation() {
 	CHECK_THROWS(Paving::Make(zl, zh, 1, 3));
 }
 
+//! One axis of RootBoxOfHull: the box's bounds and unit depth.
+static bool Box1(double m, double big_m, rp::RootKind kind, double lo, double hi, int unit_depth) {
+	const rp::RootBox b = rp::RootBoxOfHull(&m, &big_m, 1, kind);
+	return b.lo[0] == lo && b.hi[0] == hi && b.unit_depth == unit_depth;
+}
+
+static void TestRootBox() {
+	using rp::RootKind;
+	CHECK(Box1(0, 1, RootKind::R, 0, 2, 1));                        // 2^1 > 1: side 2
+	CHECK(Box1(0.25, 0.75, RootKind::R, 0, 1, 0));                  // 2^0 > 0.5, corner floor(0.25) = 0
+	CHECK(Box1(0.75, 1.25, RootKind::R, 0, 2, 1));                  // max >= corner + 1: the side doubled
+	CHECK(Box1(-3, -1, RootKind::R, -4, 0, 2));                     // 2^2 > 2, corner 4 floor(-3/4) = -4
+	CHECK(Box1(3, 3, RootKind::R, 3, 3 + std::ldexp(1.0, -51), 0)); // a constant axis: side ulp(3)
+	CHECK(Box1(0, 0, RootKind::R, 0, std::ldexp(1.0, -1074), 0));
+	// max - min = 1 - 2^-60 rounds to 1 in doubles; the exact width is below 1, so K = 0 and the box is [-1, 0).
+	// fl(max - min) alone gives K = 1 and the box [-2, 0).
+	CHECK(Box1(-1, -std::ldexp(1.0, -60), RootKind::R, -1, 0, 0));
+	CHECK(Box1(0, 0, RootKind::Centred, 0, 1, 0));       // the cube [-1, 1), its right half
+	CHECK(Box1(0.5, 3.5, RootKind::Centred, 0, 4, 2));   // units 0 and 3 in [-4, 4): right, then they part
+	CHECK(Box1(-0.5, 0.5, RootKind::Centred, -1, 1, 1)); // units -1 and 0 part at once: the whole cube
+	double mins[2] = {0, -1}, maxs[2] = {1, 3};
+	// axis 1: width 4, K = 3, corner 8 floor(-1/8) = -8, and 3 >= -8 + 8 doubles the side: [-8, 8)
+	const rp::RootBox b = rp::RootBoxOfHull(mins, maxs, 2, RootKind::R);
+	CHECK(b.lo[0] == 0 && b.hi[0] == 2 && b.lo[1] == -8 && b.hi[1] == 8 && b.unit_depth == 5);
+	CHECK_THROWS(rp::RootBoxOfHull(mins, maxs, 0, RootKind::R));
+	double nan[1] = {NAN}, one[1] = {1}, zero[1] = {0}, wide_lo[1] = {-1.7e308}, wide_hi[1] = {1.7e308};
+	CHECK_THROWS(rp::RootBoxOfHull(nan, one, 1, RootKind::R));
+	CHECK_THROWS(rp::RootBoxOfHull(one, zero, 1, RootKind::R)); // min > max
+	CHECK_THROWS(rp::RootBoxOfHull(wide_lo, wide_hi, 1, RootKind::R));
+	CHECK_THROWS(rp::RootBoxOfHull(wide_lo, wide_hi, 1, RootKind::Centred));
+}
+
 int main() {
 	TestLabelOps();
 	TestSplitOrder();
 	TestCells1D();
 	TestCells2D();
 	TestValidation();
+	TestRootBox();
 	RunHistTests();
 	std::printf("test_core: %d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;

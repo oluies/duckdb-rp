@@ -17,6 +17,7 @@ against the extension, and the [playground](https://oluies.github.io/duckdb-rp/d
 
 ```sql
 rp_cell(x DOUBLE[], lo DOUBLE[], hi DOUBLE[], D INTEGER) -> UHUGEINT          -- the depth-D cell of a point
+rp_root_box(mins DOUBLE[], maxs DOUBLE[] [, 'R' | 'centred'])                -- the power-of-two root box of a hull
 rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL,             -- aggregate -> histogram STRUCT
              keep_cells := true)                                             -- false: the tree alone, less memory
 rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ...,     -- the same, counted by GROUP BY (spills)
