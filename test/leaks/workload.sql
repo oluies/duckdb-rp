@@ -16,6 +16,9 @@ SELECT count(*) FROM rp_leaves((SELECT h FROM hp));
 SELECT count(*) FROM rp_coarsening_path((SELECT h FROM hs WHERE g = 0));
 SELECT rp_select(h).n, rp_select(h, method := 'penalised').n FROM hs WHERE g = 1;
 
+-- root boxes: per row (list output), both kinds
+SELECT sum(rp_root_box(x, [x[1] + 1, x[2] + 2]).unit_depth), count(rp_root_box(x, x, 'centred')) FROM pts;
+
 -- blobs: round trip and merge, then a corrupt blob
 SELECT rp_from_blob(rp_merge_states(rp_to_blob(a.h), rp_to_blob(b.h))).n
 FROM hs a, hs b WHERE a.g = 0 AND b.g = 1;
@@ -37,3 +40,4 @@ RESET rp_max_cells;
 SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 200) FROM pts;
 SELECT rp_select(h, method := 'nope') FROM hs;
 SELECT h.n FROM rp_histogram_stream('SELECT 1, 2', [0.0], [1.0], 4);
+SELECT rp_root_box([1.0, 0.0], [0.0, 1.0]);

@@ -17,6 +17,7 @@ against the extension, and the [playground](https://oluies.github.io/duckdb-rp/d
 
 ```sql
 rp_cell(x DOUBLE[], lo DOUBLE[], hi DOUBLE[], D INTEGER) -> UHUGEINT          -- the depth-D cell of a point
+rp_root_box(mins DOUBLE[], maxs DOUBLE[] [, 'R' | 'centred'])                -- the power-of-two root box of a hull
 rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL,             -- aggregate -> histogram STRUCT
              keep_cells := true)                                             -- false: the tree alone, less memory
 rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ...,     -- the same, counted by GROUP BY (spills)
@@ -64,9 +65,9 @@ Three [marimo](https://marimo.io) notebooks in `notebooks/` run against the buil
 (`make notebook`), and the docs site publishes it.
 
 `anomaly_detection.py` scores rows by their rp density and compares that with k-means and Isolation Forest from 2
-to 50 dimensions, with PCA first, and on 14 ODDS datasets (`make odds_data` downloads them); its assertions check
-the main results (`make anomaly`, in CI without the ODDS datasets, and on the
-[docs site](https://oluies.github.io/duckdb-rp/anomaly-detection/)).
+to 50 dimensions, with PCA first, and on 14 ODDS datasets (`make odds_data` downloads them), where an ensemble of
+small rp histograms joins the comparison; its assertions check the main results (`make anomaly`, in CI without
+the ODDS datasets, and on the [docs site](https://oluies.github.io/duckdb-rp/anomaly-detection/)).
 
 `sparkdensitytree_examples.py` runs the [SparkDensityTree-examples](https://github.com/lamastex/SparkDensityTree-examples/tree/main/notebooks)
 notebooks on rp with their settings and puts the results they printed next to rp's (`make examples`, about 3

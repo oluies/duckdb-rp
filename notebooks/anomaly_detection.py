@@ -201,7 +201,101 @@ def _(KINDS, con, np, pa, roc_auc_score):
         out["all"] = roc_auc_score(kind != "normal", score)
         return out
 
-    return anomaly_score, aucs, rp_density_scores
+    return anomaly_score, as_list_table, aucs, rp_density_scores
+
+
+@app.cell
+def _(as_list_table, con, np, pa):
+    def rp_ensemble_scores(train, test, psi=256, models=50, depth=20, seed=0):
+        """The anomaly score of each test point: the mean over `models` rp histograms of -ln density. Train and test
+        must lie in the unit cube, as for rp_density_scores. Each histogram is fitted on n_sub = min(psi, rows)
+        training rows drawn without replacement (with fewer rows than psi, every model uses them all), as Isolation
+        Forest's 256-row trees are. Four details make it work on contaminated data:
+
+        - a small sample, so a group of copied anomalies is small in every model;
+        - a fixed depth limit D (20, for samples of 256 rows): copies cannot be split apart, and without the limit
+          their leaf would reach the depth limit with an enormous density;
+        - each model's box shifted at random, [-u, 2 - u) per axis with u uniform, so the midpoints fall in a
+          different place in each model;
+        - each model's columns in a random order. Equal sides split in column order, so at depth D a model splits
+          at most D columns; a random order lets every column count in some models.
+
+        rp keeps only non-empty leaves, so a point in an empty region has density 0. It gets the empty cell it
+        falls in instead, one level below the deepest node of the tree on its path: a pseudo-density of
+        0.5 / (n_sub vol(cell)), with vol(cell) = 2^(d - e) at depth e. A point outside the box gets e = 0. The
+        score is taken in logs, so a box of volume 2^d does not overflow for large d."""
+        d = train.shape[1]
+        rng = np.random.default_rng(seed)
+        n_sub = min(psi, len(train))
+        total = np.zeros(len(test))
+        for _m in range(models):
+            rows = rng.choice(len(train), size=n_sub, replace=False)
+            shift = rng.uniform(0, 1, d)
+            cols = rng.permutation(d)
+            lo, hi = [-float(u) for u in shift], [2.0 - float(u) for u in shift]
+            con.register("ens_train", as_list_table(train[rows][:, cols]))
+            con.register("ens_test", as_list_table(test[:, cols]))
+            con.execute(f"""
+                CREATE OR REPLACE TABLE ens_model AS
+                SELECT rp_histogram(x, {lo}, {hi}, {depth}, threshold := 1, keep_cells := false) AS h
+                FROM ens_train""")
+            kept = con.execute("SELECT h.n FROM ens_model").fetchall()[0][0]
+            if kept != n_sub:
+                raise ValueError(f"rp_ensemble_scores: {n_sub - (kept or 0)} of {n_sub} sampled training rows lie "
+                                 "outside the box; scale the data into the unit cube first")
+            dens = con.execute(
+                "SELECT rp_density((SELECT h FROM ens_model), x) AS dens FROM ens_test ORDER BY i").fetchnumpy()["dens"]
+            # every node of the tree: each leaf and its ancestors, by depth
+            con.execute("""
+                CREATE OR REPLACE TABLE ens_nodes AS
+                SELECT DISTINCT label >> j::UHUGEINT AS node, depth - j AS k
+                FROM (SELECT label, depth, unnest(range(depth::BIGINT + 1)) AS j
+                      FROM rp_leaves((SELECT h FROM ens_model)))""")
+            deepest = con.execute("SELECT max(k) FROM ens_nodes").fetchall()[0][0]
+            # each test row's ancestor at every depth k, then an equi-join on (k, node): a hash join
+            empty_depth = con.execute(f"""
+                WITH lab AS (SELECT i, rp_cell(x, {lo}, {hi}, {deepest}) AS l FROM ens_test),
+                anc AS (SELECT i, k, l >> ({deepest} - k)::UHUGEINT AS node FROM lab, range({deepest} + 1) t(k)
+                        WHERE l IS NOT NULL),
+                on_path AS (SELECT i, max(k) AS k FROM anc JOIN ens_nodes USING (k, node) GROUP BY i)
+                SELECT coalesce(on_path.k + 1, 0) AS e FROM ens_test LEFT JOIN on_path USING (i)
+                ORDER BY ens_test.i""").fetchnumpy()["e"]
+            # -ln(0.5 / (n_sub 2^(d - e))) = ln(2 n_sub) + (d - e) ln 2
+            pseudo_score = np.log(2.0 * n_sub) + (d - empty_depth.astype(float)) * np.log(2.0)
+            with np.errstate(divide="ignore"):
+                total += np.where(dens > 0, -np.log(dens), pseudo_score)
+        return total / models
+
+    return (rp_ensemble_scores,)
+
+
+@app.cell
+def _(anomaly_score, mo, np, roc_auc_score, rp_density_scores, rp_ensemble_scores):
+    # The ensemble on contaminated data, without the ODDS files, so CI runs it before every merge: 3000 normal rows
+    # in 25 columns, fitted together with two planted kinds of anomaly. 10 exact copies of one point (0.3% of the
+    # rows, as the attacks in http are 0.4%), which one histogram scores as normal; and 40 rows that differ only in
+    # the last column, which an ensemble that splits only the first D = 20 columns cannot see.
+    _rng = np.random.default_rng(0)
+    _d = 25
+    _last = np.clip(_rng.normal(0.5, 0.1, (40, _d)), 0, 1)
+    _last[:, -1] = 0.98
+    _X = np.vstack([np.clip(_rng.normal(0.5, 0.1, (3000, _d)), 0, 1), np.full((10, _d), 0.85), _last])
+    _X = (_X - _X.min(0)) / (_X.max(0) - _X.min(0))
+    _kind = np.r_[np.zeros(3000), np.ones(10), np.full(40, 2)]
+    _ens = rp_ensemble_scores(_X, _X)
+    _one = anomaly_score(rp_density_scores(_X, _X)[0])
+    _copies, _moved = _kind != 2, _kind != 1
+    smoke = {
+        "copies, ensemble": roc_auc_score(_kind[_copies] == 1, _ens[_copies]),
+        "copies, one histogram": roc_auc_score(_kind[_copies] == 1, _one[_copies]),
+        "last column, ensemble": roc_auc_score(_kind[_moved] == 2, _ens[_moved]),
+        "last column, one histogram": roc_auc_score(_kind[_moved] == 2, _one[_moved]),
+    }
+    assert smoke["copies, ensemble"] > 0.95 and smoke["copies, one histogram"] < 0.5, smoke
+    assert smoke["last column, ensemble"] > 0.9, smoke
+    mo.md("The ensemble on planted anomalies, fitted on all rows (ROC AUC): " +
+          ", ".join(f"{k} {v:.3f}" for k, v in smoke.items()) + ".")
+    return
 
 
 @app.cell
@@ -495,13 +589,25 @@ def _(mo, np, os):
 
 
 @app.cell
-def _(IsolationForest, KMeans, PCA, anomaly_score, np, odds_data, rankdata, roc_auc_score, rp_density_scores):
+def _(
+    IsolationForest,
+    KMeans,
+    PCA,
+    anomaly_score,
+    np,
+    odds_data,
+    rankdata,
+    roc_auc_score,
+    rp_density_scores,
+    rp_ensemble_scores,
+):
     def fit_and_score(T, S):
         """Each method fitted on T and scoring S; T and S in the units of the data."""
         lo, hi = T.min(0), T.max(0)
         span = np.where(hi > lo, hi - lo, 1.0)  # a constant column becomes 0
         Tu, Su = (T - lo) / span, (S - lo) / span
         out = {"rp": anomaly_score(rp_density_scores(Tu, Su)[0])}
+        out["rp ensemble"] = rp_ensemble_scores(Tu, Su)
         if T.shape[1] > 10:
             pc = PCA(5, random_state=0).fit(Tu)
             ztr, zte = pc.transform(Tu), pc.transform(Su)
@@ -534,11 +640,11 @@ def _(IsolationForest, KMeans, PCA, anomaly_score, np, odds_data, rankdata, roc_
 @app.cell
 def _(mo, np, odds_data, odds_results):
     def odds_table(protocol):
-        methods = ["rp", "rp, 5 PCs + residual", "k-means k=20", "Isolation Forest"]
+        methods = ["rp", "rp ensemble", "rp, 5 PCs + residual", "k-means k=20", "Isolation Forest"]
         per = {name: r[protocol] for name, r in odds_results.items()}
         rows = [{"dataset": name, "columns": odds_data[name][0].shape[1],
                  **{m: round(a[m], 3) if m in a else "" for m in methods}} for name, a in per.items()]
-        common = ["rp", "k-means k=20", "Isolation Forest"]  # the methods run on every dataset
+        common = ["rp", "rp ensemble", "k-means k=20", "Isolation Forest"]  # the methods run on every dataset
         rows.append({"dataset": "mean", "columns": "", "rp, 5 PCs + residual": "",
                      **{m: round(float(np.mean([a[m] for a in per.values()])), 3) for m in common}})
         rows.append({"dataset": "best on", "columns": "", "rp, 5 PCs + residual": "",
@@ -572,9 +678,15 @@ def _(mo, np, odds_results):
         assert mean_auc("clean training", "rp") > mean_auc("unsupervised", "rp") + 0.15
         assert mean_auc("unsupervised", "Isolation Forest") > mean_auc("unsupervised", "rp") + 0.1
         assert abs(mean_auc("clean training", "rp") - mean_auc("clean training", "Isolation Forest")) < 0.05
+        # the ensemble: most of the unsupervised gap closed, http among it, and nothing lost with clean training
+        assert mean_auc("unsupervised", "rp ensemble") > mean_auc("unsupervised", "rp") + 0.15
+        assert abs(mean_auc("unsupervised", "rp ensemble") - mean_auc("unsupervised", "Isolation Forest")) < 0.03
+        assert http["unsupervised"]["rp ensemble"] > 0.95, http
+        assert mean_auc("clean training", "rp ensemble") > mean_auc("clean training", "rp") - 0.01
+        ens_gap = mean_auc("unsupervised", "rp ensemble") - mean_auc("unsupervised", "Isolation Forest")
         assert mean_auc("unsupervised", "rp, 5 PCs + residual", wide) > mean_auc("unsupervised", "rp", wide) + 0.1
         odds_text = mo.md(rf"""
-    On real data rp is not the best method in general. Fitted on all rows, it averages
+    On real data one rp histogram is not the best method in general. Fitted on all rows, it averages
     {mean_auc("unsupervised", "rp"):.2f} against {mean_auc("unsupervised", "Isolation Forest"):.2f} for
     Isolation Forest. A histogram counts whatever is in the training rows, and where the anomalies come in
     groups of near or exact copies they form dense leaves of their own: the attacks in http are an example,
@@ -582,7 +694,20 @@ def _(mo, np, odds_results):
     builds each tree on a sample of 256 rows, so a group of copies is small in every tree and its points are
     still separated from the rest after few splits.
 
-    Fitted on clean rows, rp's mean is {mean_auc("clean training", "rp"):.2f}, k-means'
+    An ensemble of small rp histograms takes the same way out. Each of 50 histograms is fitted on 256 rows
+    drawn at random (or all the rows, where there are fewer), with a fixed depth limit of 20, its box shifted
+    at random and its columns in a random order, and the score is the mean of $-\ln$ density over the 50 (the
+    cell defining `rp_ensemble_scores` says why each part is needed). Fitted on all rows it averages
+    {mean_auc("unsupervised", "rp ensemble"):.3f}, against {mean_auc("unsupervised", "rp"):.3f} for one
+    histogram and {mean_auc("unsupervised", "Isolation Forest"):.3f} for Isolation Forest, and on http it
+    scores {http["unsupervised"]["rp ensemble"]:.3f}. That is one random seed, and between seeds the ensemble's
+    mean moves by about 0.005, so on these datasets the ensemble is {"level with" if abs(ens_gap) < 0.01 else
+    ("behind" if ens_gap < 0 else "ahead of")} Isolation Forest.
+    It relies on the sampling as Isolation Forest does: a group of copies that is more than about 1/256 of the
+    rows still has several members in every sample and forms a dense leaf.
+
+    Fitted on clean rows, rp's mean is {mean_auc("clean training", "rp"):.2f} (the ensemble's
+    {mean_auc("clean training", "rp ensemble"):.2f}), k-means'
     {mean_auc("clean training", "k-means k=20"):.2f} and Isolation Forest's
     {mean_auc("clean training", "Isolation Forest"):.2f}, and each method is the best on some of the datasets.
     On http rp goes from {http["unsupervised"]["rp"]:.3f} to {http["clean training"]["rp"]:.3f}. For the
@@ -592,10 +717,12 @@ def _(mo, np, odds_results):
     {mean_auc("clean training", "rp", wide):.2f} to {mean_auc("clean training", "rp, 5 PCs + residual", wide):.2f}
     with clean training.
 
-    So the recipe's first step matters: fit on rows known to be normal. When those are not available,
-    Isolation Forest is the safer choice on these datasets. rp's reasons to be used are the ones in the rest
-    of this notebook and the docs: it runs in SQL over data of any size, its models merge exactly across
-    partitions, and its densities can be read and checked leaf by leaf.
+    So the recipe's first step matters: fit on rows known to be normal; then one histogram keeps rp's other
+    strengths, the ones in the rest of this notebook and the docs: it runs in SQL over data of any size, its
+    models merge exactly across partitions, and its densities can be read and checked leaf by leaf. When no
+    clean rows are available, use the ensemble or Isolation Forest. The ensemble still runs in SQL, but its
+    models have different boxes and no cells, so they do not merge, and a row in an empty region is scored
+    from the size of that region, not from a leaf.
     """)
     else:
         odds_text = mo.md("")

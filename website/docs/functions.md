@@ -25,6 +25,39 @@ leaves must partition the cells, and counts must add up. `cells` is NULL in a hi
 `x`. NULL for a point outside the closed box `[lo, hi]` or with a NaN or NULL coordinate. An error for a
 dimension mismatch, a box with `lo >= hi`, or D outside 0..127.
 
+## rp_root_box
+
+`rp_root_box(mins DOUBLE[], maxs DOUBLE[] [, kind VARCHAR]) -> STRUCT(lo DOUBLE[], hi DOUBLE[], unit_depth INTEGER)`:
+the root box of a sample's hull, as SparkDensityTree v0.2.0 builds it, computed exactly. Every side is a power of two
+and every corner lies on the grid of its side or of half its side (the hull [3, 4] gives [2, 6)), so every midpoint
+below the box is a double until a cell is finer than the data's resolution. The hull's maximum lies strictly inside the box. `unit_depth` is the least depth at
+which every cell side is at most 1.
+
+- `kind = 'R'` (the default). Per axis, K is the least integer with 2^K > max - min (on a constant axis, the
+  exponent of ulp(min)). The corner is 2^K floor(min / 2^K), and the side is 2^K, doubled once if
+  max >= corner + 2^K.
+- `kind = 'centred'`: the sub-box of the cube [-2^K, 2^K)^d that is the smallest node holding both of the hull's
+  corner units (the cells of side 1 holding min and max). Under it the boxes of separate samples nest.
+
+`kind` is case-insensitive. NULL `mins`, `maxs` or `kind` gives NULL. A NULL bound, a length mismatch, an empty
+hull, a non-finite bound, min > max, an unknown kind, or a box that does not fit in doubles is an error. `make vectors`
+checks both kinds against v0.2.0's shared root-box vectors.
+
+The box and the depth for heavy-tailed data (v0.2.0's arm A) take two steps, because `rp_histogram`'s box must be
+constant. Count from the unit scale: D = `unit_depth` + ceil(c log2 n), with a count limit of ceil(n^alpha)
+(for example c = 1, alpha = 0.5):
+
+```sql
+SET VARIABLE box = (SELECT rp_root_box([min(x[1]), min(x[2])], [max(x[1]), max(x[2])]) FROM points);
+SET VARIABLE n = (SELECT count(*) FROM points);
+SELECT rp_histogram(x, getvariable('box').lo, getvariable('box').hi,
+                    getvariable('box').unit_depth + ceil(log2(getvariable('n')))::INTEGER,
+                    threshold := ceil(sqrt(getvariable('n')))) AS h
+FROM points;
+```
+
+D must stay at most 127, so on a wide hull in many dimensions `unit_depth` alone can be too deep.
+
 ## rp_histogram
 
 `rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL, keep_cells := true)`: the aggregate. `priority` is `'seb'` (split
