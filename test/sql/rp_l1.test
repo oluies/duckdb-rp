@@ -20,7 +20,8 @@ SELECT rp_l1_distance(a.h, b.h), rp_l1_distance(a.h, b.h, at := 'coarser'), rp_l
 ----
 1.0	0.0	1.0	0.0
 
-# the pieces: cell 4 in both, then the rest of b's leaf 2 (a remainder: [0.25, 0.5), not a cell)
+# the pieces: cell 4 in both, then the rest of b's leaf 2: a remainder, the region [0.25, 0.5) (here the cell 5,
+# in general not a cell). It carries leaf 2's label, whose box [0, 0.5) is larger than the remainder: read its volume
 query IIIIIII
 SELECT * FROM rp_l1_parts((SELECT h FROM a), (SELECT h FROM b));
 ----
@@ -76,6 +77,28 @@ statement error
 SELECT rp_l1_distance(a.h, (SELECT rp_histogram([x], [0.0], [2.0], 2) FROM (VALUES (0.1)) t(x))) FROM a;
 ----
 the histograms must have the same root box
+
+# different boxes are an error even when a histogram is empty (n = 0: every row outside its box), not a NULL
+statement error
+SELECT rp_l1_distance(a.h, (SELECT rp_histogram([x], [0.0], [2.0], 2) FROM (VALUES (5.0)) t(x))) FROM a;
+----
+the histograms must have the same root box
+
+statement error
+SELECT * FROM rp_l1_parts((SELECT h FROM a), (SELECT rp_histogram([x, x], [0.0, 0.0], [1.0, 1.0], 2) FROM (VALUES (5.0)) t(x)));
+----
+rp_l1_parts: the histograms must have the same root box
+
+# a NULL histogram gives NULL before `at` is read, as rp_select reads its options only for a histogram
+query II
+SELECT rp_l1_distance(NULL, b.h, at := NULL), rp_l1_distance(a.h, NULL, at := 'finest') FROM a, b;
+----
+NULL	NULL
+
+query I
+SELECT count(*) FROM rp_l1_parts(NULL, (SELECT h FROM b), at := NULL);
+----
+0
 
 statement error
 SELECT rp_l1_distance(a.h, b.h, at := 'finest') FROM a, b;

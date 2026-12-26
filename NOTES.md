@@ -307,6 +307,9 @@ targets, the CRAP gate) and none of its numerics. Deviations are recorded here a
   strict `<`/`>`. It keeps the cells, so its result can be merged and re-selected.
 
   | `rp_merge_states` | C API (`src/functions/rp_blob.cpp`) | BLOB x BLOB -> BLOB; `duckdb_scalar_function_set_special_handling` so a NULL side reaches the function (it counts as an empty histogram). |
+  | `rp_l1_distance` | **C++ API** (`src/cpp/rp_l1.cpp`) | `at := 'finer'` is a named parameter with a default (`FunctionSignature`). The histograms are read by the C-API codec, tree only. Marked `SetFallible()`: it throws on different boxes, a malformed histogram or a bad `at` (Section 16). |
+  | `rp_l1_parts_list` | **C++ API** (`src/cpp/rp_l1.cpp`) | The pieces as a list, for the macro below; `at` positional. `SetFallible()` as above. |
+  | `rp_l1_parts` (table) | **C++ API**, table macro (`src/cpp/rp_macros.cpp`) | `SELECT unnest(rp_l1_parts_list(a, b, at), recursive := true)` with `at := 'finer'`, for the same reasons as `rp_leaves`. |
   | `rp_histogram_stream` | **C++ API** (`src/cpp/rp_stream.cpp`) | Runs a counting query on a `Connection` to the caller's database; a C-API table function cannot reach the database. Interruptible between fetched chunks and during the tree build. `priority`/`threshold` are keyword-only (`AddKeywordOnly` with defaults). |
 
   `rp_histogram`'s lo, hi, D, priority and threshold must be constants: a histogram's geometry is the same
@@ -525,8 +528,8 @@ to the lowest axis, as rp does, so a heap code names the same cell. v0.2.0 then 
 
 | | rp | v0.2.0 |
 |---|---|---|
-| against the uniform density on the box, `rp_l1_distance(h, the root alone)` | 0.514775, 0.752146325683594, 1.049328125, 1.079109375 | the same to 5e-15 |
-| four pairs, `rp_l1_distance(a, b)`, against `monteCarlo` with b as the truth (200,000 draws) | 0.242333, 1.253342, 0.591795, 1.222308 | within 1 standard error of each (-0.96 to +0.63) |
+| against the uniform density on the box, `rp_l1_distance(h, the root alone)` | SEB D = 16 1.049328125, SPC D = 16 1.079109375, SEB D = 40 0.752146325683594, SEB D = 8 0.514775 | the same to 5e-15 |
+| four pairs, `rp_l1_distance(a, b)`, against `monteCarlo` with b as the truth (200,000 draws) | SEB D = 16 to SPC D = 16 0.242333, SEB D = 16 to SEB D = 40 1.253342, SEB D = 40 to SEB D = 8 0.591795, SPC D = 16 to SEB D = 8 1.222308 | within 1 standard error of each (-0.96 to +0.63) |
 
 The exact check holds rp to 1e-12; the Monte Carlo one only to its standard errors, about 0.1 to 0.2 % here.
 
@@ -571,8 +574,9 @@ the distance says nothing about them. Report `n_skipped` next to it when the box
 `at` picks the partition on which the densities are compared:
 
 - `'finer'`: every region at the finer of the two leaves covering it. This is the exact `∫ |f_a - f_b|`. Where
-  a leaf of one histogram holds leaves of the other, its part outside them is a piece of its own, which is not
-  a cell: `rp_l1_parts` gives it the leaf's label, the volume left over and `remainder = true`.
+  a leaf of one histogram holds leaves of the other, its part outside them is a piece of its own, in general not
+  a cell (it can be one cell or several): `rp_l1_parts` gives it the leaf's label, the volume left over and
+  `remainder = true`. The label's box is the whole leaf, larger than the remainder; its `volume` is the true size.
 - `'coarser'`: every region at the coarser of the two leaves covering it, each histogram's count summed over it.
   The pieces are cells, and the distance is `Σ |P_a(piece) - P_b(piece)|`, the L1 distance of the two
   distributions on the common coarse partition. It is never more than the `'finer'` one, and it does not
@@ -586,8 +590,9 @@ depth k with label l is the run of depth-M cells
 
     [(l - 2^k) · 2^(M-k), (l - 2^k + 1) · 2^(M-k))
 
-on the line of depth-M cells, numbered left to right from 0. Dropping the leading bit keeps every end below
-2^127, so it fits in a UHUGEINT for M up to 127. Both leaf lists become sorted lists of disjoint runs, and one
+on the line of depth-M cells, numbered left to right from 0. Dropping the leading bit keeps every end at most
+2^M <= 2^127 (the root's run ends at exactly 2^127 when M = 127), so it fits in an unsigned UHUGEINT for M up to
+127, not in a signed HUGEINT. Both leaf lists become sorted lists of disjoint runs, and one
 merge over their end points visits every piece: O(La + Lb), with no hashing and no collation. v0.2.0's MDE
 puts its candidates on a common partition by collating them (`mrpOperate`), the code its fixes 1 and 8
 corrected (Section 15); the merge of runs needs no guess about which histogram is finer.
@@ -621,26 +626,31 @@ Against a reference of the last hour, built exactly from stored states (this nee
     FROM now;
 
 Where the latest shift happened: `SELECT * FROM rp_l1_parts(old.h, new.h) ORDER BY contribution DESC LIMIT
-10`, and each label maps to a box (Section 1).
+10`, and each label maps to a box (Section 1); for a row with `remainder = true` that box is the whole leaf,
+larger than the piece, whose size is the row's `volume`.
 
-Two estimates of one density are not 0 apart: each has its own sampling noise, and the noise grows with the
-number of leaves and shrinks with n. A shift is a distance well above that noise. Two ways to find its level
-without a model: split one window in two by a hash of the row and take the distance of the halves; or take
-the distances between windows known to be quiet. Comparing selected histograms (`rp_select`) or with
-`at := 'coarser'` lowers the noise, at the cost of missing shifts smaller than a leaf.
+Two estimates of one density are not 0 apart: each has its own sampling noise, which grows with the number of
+leaves. Under a count threshold (SEB) the number of leaves grows with n, so the noise does not fall with n: two
+uniform samples on [0, 1]^2 at D = 30 with the default threshold are 0.43 apart at n = 5,000 and 0.42 at
+n = 200,000, and `at := 'coarser'` trims that only to 0.41 and 0.40. Selected histograms (`rp_select`) have
+few leaves: the same pairs are 0 and 0.006 apart, at the cost of missing shifts smaller than a selected leaf.
+So compare selected histograms, and take a shift as a distance well above the noise. Two ways to find its
+level without a model: split one window in two by a hash of the row and take the distance of the halves; or
+take the distances between windows known to be quiet.
 
-### Tests, before it ships
+### Tests
 
-- Properties in `test/sql`: `L1(a, a) = 0`; 2 for histograms with disjoint supports; symmetry; the triangle
-  inequality on three; `'coarser' <= 'finer'`; the `contribution`s of `rp_l1_parts` add up to the distance; the
-  same distance after `lo` and `hi` are scaled (the root volume cancels); NULL and error cases.
+- Properties in `test/sql/rp_l1.test`: `L1(a, a) = 0`; 2 for histograms with disjoint supports; symmetry; the
+  triangle inequality on three; `'coarser' <= 'finer'`; the `contribution`s of `rp_l1_parts` add up to the
+  distance; the same distance after `lo` and `hi` are scaled (the root volume cancels); NULL and error cases,
+  among them different boxes with an empty histogram (an error, not a NULL).
 - A 1D case worked by hand, like the tie case in `test/sql/rp_coarsen.test`.
-- The explainer notebook: L1 by brute force over all depth-M cells for small M, asserted against rp, as for
-  every other formula.
-- An ephyra property against the model (`test/ephyra`): random pairs of histograms on one box, different D
-  and thresholds, `rp_l1_distance` equal to the model's sum within 1e-12.
-- If v0.2.0 has a function for the L1 distance of two histograms (not checked yet), `Compare.scala` writes it
-  for a pair, and `compare_reference` compares.
+- The explainer notebook (section 12): the distance recomputed by a recursion over the tree, which shares nothing
+  with the merge of runs, asserted against rp.
+- Ephyra P8 against the model (`test/ephyra`): random pairs of histograms on one box, different D and
+  thresholds; P3 sends malformed histograms to both functions.
+- v0.2.0 has no L1 distance between two estimates; `CompareL1.scala` checks rp against its L1 evaluator
+  (above).
 
 ### Not in it
 

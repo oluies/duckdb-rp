@@ -106,7 +106,8 @@ histogram (step 0) to the root. Each step merges the cherry of least priority. `
 integral of `|f_a - f_b|` over the root box. It is 0 for the same density and 2 for densities with no overlap;
 half of it is the largest difference in probability the two give to any one set. Both histograms need the same
 dimension and root box (`lo`, `hi`); their D, priority, threshold, selection and `keep_cells` may differ. Rows
-outside the box are not part of either density. NULL if either histogram is NULL or has `n = 0`.
+outside the box are not part of either density. NULL if either histogram is NULL or has `n = 0`; different boxes
+are an error even then.
 
 `at` is the partition the densities are compared on. `'finer'` takes each region at the finer of the two leaves
 covering it, which is the exact integral. `'coarser'` takes it at the coarser leaf, with each histogram's
@@ -116,18 +117,22 @@ two windows of different sizes whose trees reach different depths.
 `rp_l1_parts(a, b, at := 'finer') -> TABLE(label, depth, volume, density_a, density_b, contribution, remainder)`:
 the pieces of the comparison, whose `contribution`s add up to the distance. `ORDER BY contribution DESC` shows
 where the two differ. A piece is a cell, except with `'finer'` the part of a leaf outside the other histogram's
-leaves below it: that row has `remainder = true`, the leaf's label and the volume left over.
+leaves below it: that row has `remainder = true`, the leaf's label and the volume left over. The label's box is
+then the whole leaf, larger than the piece.
 
 ```sql
--- how far each minute's density is from the minute before
-WITH w AS (SELECT minute, rp_histogram(x, [0, 0], [1, 1], 30, keep_cells := false) AS h
+-- how far each minute's density is from the minute before, on selected histograms (see the noise below)
+WITH w AS (SELECT minute, rp_select(rp_histogram(x, [0, 0], [1, 1], 30, keep_cells := false)) AS h
            FROM events GROUP BY minute)
 SELECT minute, rp_l1_distance(h, lag(h) OVER (ORDER BY minute)) AS shift FROM w;
 ```
 
-Two histograms of samples from one density are not 0 apart: each has its own sampling noise. To judge a shift,
-compare it with the distance between two halves of one window, or between windows known to be quiet. Comparing
-selected histograms (`rp_select`) or with `at := 'coarser'` lowers the noise.
+Two histograms of samples from one density are not 0 apart: each has its own sampling noise, which grows with
+the number of leaves. Under a count threshold the number of leaves grows with n, so larger windows do not lower
+it: two uniform samples on [0, 1]² at D = 30 with the default threshold are 0.43 apart at n = 5,000 and 0.42 at
+n = 200,000 (`at := 'coarser'`: 0.41 and 0.40). Selected histograms (`rp_select`) have few leaves: the same pairs
+are 0 and 0.006 apart, at the cost of missing shifts smaller than a selected leaf. To judge a shift, compare it
+with the distance between two halves of one window, or between windows known to be quiet.
 
 ## rp_to_blob, rp_from_blob, rp_merge_states
 

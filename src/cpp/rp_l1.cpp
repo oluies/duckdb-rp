@@ -43,8 +43,10 @@ rp::L1At At(Vector &at, idx_t row, const string &who) {
 	}
 }
 
-//! Both histograms at `row` (tree only), or false if either is NULL or has n = 0 (no density): the result is NULL.
-bool ReadPair(DataChunk &args, idx_t row, rp::Histogram &a, rp::Histogram &b) {
+//! Both histograms at `row` (tree only) and `at`, or false when the result is NULL: either histogram is NULL, or
+//! either has n = 0 (no density). A NULL histogram gives NULL before `at` is read, as rp_select reads its options
+//! only for a histogram; different root boxes are an error even when one histogram is empty, as rp_merge_states.
+bool ReadRow(DataChunk &args, idx_t row, const string &who, rp::Histogram &a, rp::Histogram &b, rp::L1At &at) {
 	if (FlatVector::IsNull(args.data[0], row) || FlatVector::IsNull(args.data[1], row)) {
 		return false;
 	}
@@ -54,6 +56,10 @@ bool ReadPair(DataChunk &args, idx_t row, rp::Histogram &a, rp::Histogram &b) {
 	} catch (const rp::Error &e) {
 		throw InvalidInputException(e.what());
 	}
+	if (!a.paving.SameBox(b.paving)) {
+		throw InvalidInputException(who + ": the histograms must have the same root box (dim, lo and hi)");
+	}
+	at = At(args.data[2], row, who);
 	return a.n > 0 && b.n > 0;
 }
 
@@ -62,9 +68,9 @@ void DistanceFunction(DataChunk &args, ExpressionState &, Vector &result) {
 	result.SetVectorType(VectorType::FLAT_VECTOR);
 	auto out = FlatVector::GetDataMutable<double>(result);
 	for (idx_t row = 0; row < args.size(); row++) {
-		const rp::L1At at = At(args.data[2], row, "rp_l1_distance");
 		rp::Histogram a, b;
-		if (!ReadPair(args, row, a, b)) {
+		rp::L1At at = rp::L1At::FINER; // read by ReadRow
+		if (!ReadRow(args, row, "rp_l1_distance", a, b, at)) {
 			FlatVector::SetNull(result, row, true);
 			continue;
 		}
@@ -105,9 +111,9 @@ void PartsFunction(DataChunk &args, ExpressionState &, Vector &result) {
 	args.Flatten();
 	result.SetVectorType(VectorType::FLAT_VECTOR);
 	for (idx_t row = 0; row < args.size(); row++) {
-		const rp::L1At at = At(args.data[2], row, "rp_l1_parts");
 		rp::Histogram a, b;
-		if (!ReadPair(args, row, a, b)) { // an empty list entry keeps later offsets consistent
+		rp::L1At at = rp::L1At::FINER;                      // read by ReadRow
+		if (!ReadRow(args, row, "rp_l1_parts", a, b, at)) { // an empty list entry keeps later offsets consistent
 			FlatVector::GetDataMutable<list_entry_t>(result)[row] = list_entry_t(ListVector::GetListSize(result), 0);
 			FlatVector::SetNull(result, row, true);
 			continue;

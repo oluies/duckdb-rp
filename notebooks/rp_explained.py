@@ -34,9 +34,10 @@ def _(mo):
     mo.md(r"""
     # Regular paving histograms, explained
 
-    Each section states a formula from Sainudiin, Tucker & Wiklund,
-    [*Scalable Multivariate Histograms*](https://arxiv.org/abs/2012.14847), computes it here in plain Python,
-    and **asserts** that the `rp` extension gives the same answer. The docs page
+    Sections 1 to 11 each state a formula from Sainudiin, Tucker & Wiklund,
+    [*Scalable Multivariate Histograms*](https://arxiv.org/abs/2012.14847); section 12 is rp's own L1 distance
+    between two histograms. Each computes its formula here in plain Python and **asserts** that the `rp`
+    extension gives the same answer. The docs page
     [rp explained](https://oluies.github.io/duckdb-rp/explained/) annotates the same formulas.
     """)
     return

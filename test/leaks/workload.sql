@@ -16,6 +16,11 @@ SELECT count(*) FROM rp_leaves((SELECT h FROM hp));
 SELECT count(*) FROM rp_coarsening_path((SELECT h FROM hs WHERE g = 0));
 SELECT rp_select(h).n, rp_select(h, method := 'penalised').n FROM hs WHERE g = 1;
 
+-- the L1 distance between histograms, both modes, its parts (a list per row), and NULL histograms
+SELECT rp_l1_distance(a.h, b.h), rp_l1_distance(a.h, b.h, at := 'coarser'), rp_l1_distance(NULL, b.h, at := NULL)
+FROM hs a, hs b WHERE a.g < b.g;
+SELECT count(*), sum(contribution) FROM rp_l1_parts((SELECT h FROM hs WHERE g = 0), (SELECT h FROM hs WHERE g = 3));
+
 -- root boxes: per row (list output), both kinds
 SELECT sum(rp_root_box(x, [x[1] + 1, x[2] + 2]).unit_depth), count(rp_root_box(x, x, 'centred')) FROM pts;
 
@@ -41,3 +46,4 @@ SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 200) FROM pts;
 SELECT rp_select(h, method := 'nope') FROM hs;
 SELECT h.n FROM rp_histogram_stream('SELECT 1, 2', [0.0], [1.0], 4);
 SELECT rp_root_box([1.0, 0.0], [0.0, 1.0]);
+SELECT * FROM rp_l1_parts((SELECT h FROM hp), (SELECT rp_histogram([0.5], [0.0], [1.0], 2)));
