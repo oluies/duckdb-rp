@@ -115,17 +115,46 @@ pub fn case(g: &mut Source, max_rows: usize) -> Case {
     let d = *g.pick(&[1usize, 1, 2, 2, 2, 3, 4]);
     let (lo, hi) = root_box(g, d);
     let depth = depth(g);
+    let (prio, threshold) = rule(g);
+    let tau = *g.pick(&[1.0, 1.0, 0.5, 2.0, 0.1, 10.0]);
+    let rows = rows(g, &lo, &hi, depth, max_rows);
+    Case { lo, hi, depth, prio, threshold, tau, rows }
+}
+
+fn rule(g: &mut Source) -> (Prio, f64) {
     let prio = *g.pick(&[Prio::Seb, Prio::Seb, Prio::Spc]);
     let threshold = match prio {
         Prio::Seb => *g.pick(&[0.0, 1.0, 1.0, 2.0, 3.0, 5.0, 10.0, 0.5, 2.5]),
         Prio::Spc => *g.pick(&[0.0, 1e-4, 1e-3, 0.01, 0.1, 0.3]),
     };
-    let tau = *g.pick(&[1.0, 1.0, 0.5, 2.0, 0.1, 10.0]);
-    // a small pool of distinct points, then rows drawn from it (duplicates cross thresholds)
-    let pool: Vec<Option<Vec<Coord>>> = (0..g.int(1usize..=12)).map(|_| point(g, &lo, &hi, depth)).collect();
+    (prio, threshold)
+}
+
+/// A small pool of distinct points, then rows drawn from it (duplicates cross thresholds).
+fn rows(g: &mut Source, lo: &[f64], hi: &[f64], depth: u32, max_rows: usize) -> Vec<Option<Vec<Coord>>> {
+    let pool: Vec<Option<Vec<Coord>>> = (0..g.int(1usize..=12)).map(|_| point(g, lo, hi, depth)).collect();
     let n = g.int(0usize..=max_rows);
-    let rows = (0..n).map(|_| pool[g.index(pool.len())].clone()).collect();
-    Case { lo, hi, depth, prio, threshold, tau, rows }
+    (0..n).map(|_| pool[g.index(pool.len())].clone()).collect()
+}
+
+/// Two cases on one root box (P8, rp_l1_distance): the second has its own D, priority, threshold and points.
+pub fn pair(g: &mut Source, max_rows: usize) -> (Case, Case) {
+    let a = case(g, max_rows);
+    let depth = depth(g);
+    let (prio, threshold) = rule(g);
+    let rows = rows(g, &a.lo, &a.hi, depth, max_rows);
+    let b = Case { lo: a.lo.clone(), hi: a.hi.clone(), depth, prio, threshold, tau: 1.0, rows };
+    (a, b)
+}
+
+/// Shrinks either side's rows (and depth) by shrink_case, the box kept.
+pub fn shrink_pair(p: &(Case, Case), visit: &mut dyn FnMut((Case, Case)) -> ControlFlow<()>) -> ControlFlow<()> {
+    shrink_case(&p.0, &mut |a| visit((a, p.1.clone())))?;
+    shrink_case(&p.1, &mut |b| visit((p.0.clone(), b)))
+}
+
+pub fn pairs(max_rows: usize) -> impl Gen<Value = (Case, Case)> {
+    (move |g: &mut Source| pair(g, max_rows)).with_shrink(shrink_pair)
 }
 
 pub fn shrink_case(c: &Case, visit: &mut dyn FnMut(Case) -> ControlFlow<()>) -> ControlFlow<()> {

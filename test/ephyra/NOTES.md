@@ -16,7 +16,7 @@ cargo test --release -- --test-threads=4          # EPHYRA_TESTS, EPHYRA_SEED, E
 | P0 | No INTERNAL/FATAL error, no stray stderr, no signal, no hang, in any case | crash | universal |
 | P1 | `rp_cell` per point, `rp_histogram`'s `n`, `n_skipped`, cells, leaves (labels, depths, counts, volumes, densities), `rp_coarsening_path` (every step's `n_leaves`, `loglik`, `penalty`, `loocv_score`) and `rp_select` (both methods) equal an independent model (`src/model.rs`) | reference model | NOTES.md Sections 1-6 and Decisions 1-4; FORMAT.md; docs "rp explained" Sections 1-10 |
 | P2 | The blob of one aggregate on 1 thread = on 4 threads = `rp_histogram_stream` = the parts' blobs merged with `rp_merge_states` (any partition, any order) = `rp_to_blob(rp_from_blob(blob))` | differential | README ("the result is the same on any number of threads"; "Histograms of separate data sets merge exactly"); docs functions ("the same histogram"); FORMAT.md ("round-trips exactly") |
-| P3 | Mutated blobs (bit flips, truncation, splices, edited counts and labels) and mutated histogram STRUCTs (`struct_update` of each field) given to `rp_from_blob`, `rp_merge_states`, `rp_density`, `rp_leaves`, `rp_coarsening_path`, `rp_select`, `rp_to_blob`: an Invalid Input error or a result that is itself valid (leaves partition the cells, counts sum to n, densities integrate to 1) | crash + invariant | FORMAT.md, "Validation on read": rp_from_blob "rejects with an error, and never crashes on, any blob that is not exactly of this form"; docs functions: "Functions that take a histogram validate it" |
+| P3 | Mutated blobs (bit flips, truncation, splices, edited counts and labels) and mutated histogram STRUCTs (`struct_update` of each field) given to `rp_from_blob`, `rp_merge_states`, `rp_density`, `rp_leaves`, `rp_coarsening_path`, `rp_select`, `rp_to_blob`, `rp_l1_distance`, `rp_l1_parts`: an Invalid Input error or a result that is itself valid (leaves partition the cells, counts sum to n, densities integrate to 1) | crash + invariant | FORMAT.md, "Validation on read": rp_from_blob "rejects with an error, and never crashes on, any blob that is not exactly of this form"; docs functions: "Functions that take a histogram validate it" |
 
 The model (`src/model.rs`) is written from the documents, not from the C++: first widest side with ties to
 the lowest index, `mid = (lo + hi) / 2` on the current box, `x >= mid` right, closed root box; SEB
@@ -179,3 +179,29 @@ order as the model, and `rp_select` chose the earliest best state of that path w
 methods and four values of tau. Not covered: histograms with more than about 10^6 leaves (the run time of the path
 and of the model), and paths where two cherries' priorities differ only in the last bits of a double, beyond what
 the tie order check reaches.
+
+## Fifth round (2026-12-23): rp_l1_distance
+
+| | Property | Oracle | Source of the expectation |
+|---|---|---|---|
+| P8 | For two histograms of one box with their own D, priority, threshold and points, `rp_l1_distance(a, b)` and `rp_l1_distance(a, b, at := 'coarser')` equal the model (`model::l1`); the distance is symmetric, at most 2, the coarser at most the finer; `rp_l1_parts`' contributions add up to it; NULL when either histogram is NULL or has n = 0 | reference (`model::l1`) and metamorphic | rp's NOTES.md Section 16; docs functions: rp_l1_distance |
+
+`model::l1` works in probabilities, so the root volume never enters: at the finer leaf a recursion from the root,
+where a node inside a leaf of each histogram (or of one, with no leaf of the other below it) adds |P_a - P_b| and any
+other node splits; at the coarser leaf the leaves of either histogram in no leaf of the other. It shares nothing with
+rp's merge of runs. The pairs are `gen::pair`: P1's cases, and a second histogram on the first one's box.
+
+### Fifth round: results
+
+| Run | Cases | Result |
+|---|---|---|
+| P8, seeds 1, 2, 3 | 300 each | all passed |
+| P8, seeds 1, 2, 3 (retest after the review's binding fixes) | 300 each | all passed |
+| P3 with `rp_l1_distance` and `rp_l1_parts` added, seeds 1, 2, 3 | 300 each | all passed |
+
+Build tested: `build/release` of `l1-reference` after `3fac2dc` (main merged in) with the binding fixes (a NULL
+histogram before `at`; different boxes an error even when a histogram is empty), DuckDB v2.0.1. The first P8 row
+is the round's original run.
+
+Oracle sanity: with the absolute value dropped from the model's finer sum, P8 failed on its first case
+(`p8:finer`); the model was restored.

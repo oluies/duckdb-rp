@@ -307,6 +307,9 @@ targets, the CRAP gate) and none of its numerics. Deviations are recorded here a
   strict `<`/`>`. It keeps the cells, so its result can be merged and re-selected.
 
   | `rp_merge_states` | C API (`src/functions/rp_blob.cpp`) | BLOB x BLOB -> BLOB; `duckdb_scalar_function_set_special_handling` so a NULL side reaches the function (it counts as an empty histogram). |
+  | `rp_l1_distance` | **C++ API** (`src/cpp/rp_l1.cpp`) | `at := 'finer'` is a named parameter with a default (`FunctionSignature`). The histograms are read by the C-API codec, tree only. Marked `SetFallible()`: it throws on different boxes, a malformed histogram or a bad `at` (Section 16). |
+  | `rp_l1_parts_list` | **C++ API** (`src/cpp/rp_l1.cpp`) | The pieces as a list, for the macro below; `at` positional. `SetFallible()` as above. |
+  | `rp_l1_parts` (table) | **C++ API**, table macro (`src/cpp/rp_macros.cpp`) | `SELECT unnest(rp_l1_parts_list(a, b, at), recursive := true)` with `at := 'finer'`, for the same reasons as `rp_leaves`. |
   | `rp_histogram_stream` | **C++ API** (`src/cpp/rp_stream.cpp`) | Runs a counting query on a `Connection` to the caller's database; a C-API table function cannot reach the database. Interruptible between fetched chunks and during the tree build. `priority`/`threshold` are keyword-only (`AddKeywordOnly` with defaults). |
 
   `rp_histogram`'s lo, hi, D, priority and threshold must be constants: a histogram's geometry is the same
@@ -505,6 +508,157 @@ leaves instead of 588,476 and its LOO-CV 598,004 instead of 598,002, with the sa
 Fixes 1 and 8 (collation) and 7 (the candidates of one MDE round need not lie on one path) can change the
 estimate they chose, above all on sparse or line-concentrated data. The examples notebook's MDE choices for rp
 are compared with those published choices, so a disagreement there is not by itself a defect of rp.
+
+## 16. The L1 distance between two histograms: `rp_l1_distance`
+
+Implemented 2026-12-23 as designed below: `src/core/rp_distance.cpp` (the merge of runs), `src/cpp/rp_l1.cpp`
+(the SQL functions; `rp_l1_parts` is a table macro over `rp_l1_parts_list`). `at` is a keyword in DuckDB's SQL, so
+the macro's body quotes it (`"at"`); `at := ...` in a call parses. Tested by `test/sql/rp_l1.test`,
+`test/core/test_distance.cpp` (against a brute force over every depth-M cell), section 12 of the explainer notebook
+(a recursion over the tree) and ephyra's P8 (`model::l1`).
+
+**Against v0.2.0** (`RP_REFERENCE=sdt make compare_reference`, 2026-12-23). v0.2.0 has no L1 distance between two
+estimates; its `l1mde.refined.L1Evaluator` gives the L1 error of an estimate against a true density, exactly for a
+uniform truth (`exactAgainstUniform`) and by Monte Carlo for any truth it can sample (`monteCarlo`, through
+Scheffé's identity). `tools/reference/CompareL1.scala` rebuilds rp's histograms in v0.2.0 from rp's leaves
+(`LeafHistogram.fromCounts`) on the root box [0, 1)^2, where its `ExactRootBox` cuts the first widest side with ties
+to the lowest axis, as rp does, so a heap code names the same cell. v0.2.0 then does its own geometry
+(`Cells.bounds`). Two checks on four histograms (SEB and SPC at D = 16 on the 3000 points of Section 14, SEB at D =
+40 and D = 8 on 5000 other points):
+
+| | rp | v0.2.0 |
+|---|---|---|
+| against the uniform density on the box, `rp_l1_distance(h, the root alone)` | SEB D = 16 1.049328125, SPC D = 16 1.079109375, SEB D = 40 0.752146325683594, SEB D = 8 0.514775 | the same to 5e-15 |
+| four pairs, `rp_l1_distance(a, b)`, against `monteCarlo` with b as the truth (200,000 draws) | SEB D = 16 to SPC D = 16 0.242333, SEB D = 16 to SEB D = 40 1.253342, SEB D = 40 to SEB D = 8 0.591795, SPC D = 16 to SEB D = 8 1.222308 | within 1 standard error of each (-0.96 to +0.63) |
+
+The exact check holds rp to 1e-12; the Monte Carlo one only to its standard errors, about 0.1 to 0.2 % here.
+
+A histogram per window (time, site, population) is already one `GROUP BY` away, and `rp_merge_states` adds
+windows exactly. What is missing is a measure of how far two such densities are apart, and where. With it, a
+shift in the shape of the data shows up even when its mean and variance stay put: a new mode, a mode that moves,
+mass that leaves a region. SparkDensityTree v0.2.0 lists the same use ("compare the estimates of two time
+windows ... by their L1 distance").
+
+### What it computes
+
+For histograms `a` and `b` with densities `f_a` and `f_b` (the densities `rp_density` returns: `count / (n ·
+volume)` on each leaf, 0 elsewhere in the box), the distance is
+
+    L1(a, b) = ∫_box |f_a(x) - f_b(x)| dx,
+
+between 0 (the same density) and 2 (no overlap). Half of it is the total variation distance, the largest
+difference in probability the two give to any one set (Scheffé), so a value has a plain reading: 0.1 means that
+no event changes its probability by more than 0.05. L1 is the distance in which the paper's estimator and
+v0.2.0's minimum-distance selection give their guarantees, and it does not change when a coordinate is
+rescaled. Each histogram is a density on its box: rows outside the box (`n_skipped`) are not part of it, and
+the distance says nothing about them. Report `n_skipped` next to it when the box may be too small.
+
+### API
+
+    rp_l1_distance(a, b, at := 'finer') -> DOUBLE
+    rp_l1_parts(a, b, at := 'finer') -> TABLE(label UHUGEINT, depth INTEGER, volume DOUBLE,
+                                              density_a DOUBLE, density_b DOUBLE, contribution DOUBLE,
+                                              remainder BOOLEAN)
+
+- `a` and `b` need the same `dim`, `lo` and `hi`, compared exactly. The box fixes the split order (Section 2),
+  so then a label names the same cell in both. Their D, priority, threshold, selection and `keep_cells` may
+  differ: only the leaves are read. A different box is an error, "rp_l1_distance: the histograms must have the
+  same root box"; comparing different boxes needs the frames of v0.2.0 (Section 15) and is not part of this.
+- NULL if either argument is NULL, so `lag(h) OVER (...)` gives NULL on the first row. Also NULL if either has
+  `n = 0`, which has no density.
+- `rp_l1_parts` has one row per piece of the comparison, and its `contribution`s add up to the distance, so
+  `ORDER BY contribution DESC LIMIT 10` shows where the two differ. It is a table macro over a scalar that
+  returns a list, like `rp_leaves` (`src/cpp/rp_macros.cpp`).
+- Both validate their arguments as the other functions that take a histogram do.
+
+`at` picks the partition on which the densities are compared:
+
+- `'finer'`: every region at the finer of the two leaves covering it. This is the exact `∫ |f_a - f_b|`. Where
+  a leaf of one histogram holds leaves of the other, its part outside them is a piece of its own, in general not
+  a cell (it can be one cell or several): `rp_l1_parts` gives it the leaf's label, the volume left over and
+  `remainder = true`. The label's box is the whole leaf, larger than the remainder; its `volume` is the true size.
+- `'coarser'`: every region at the coarser of the two leaves covering it, each histogram's count summed over it.
+  The pieces are cells, and the distance is `Σ |P_a(piece) - P_b(piece)|`, the L1 distance of the two
+  distributions on the common coarse partition. It is never more than the `'finer'` one, and it does not
+  count differences of resolution: two windows of different sizes get trees of different depths from the same
+  count threshold, and `'finer'` sees that as a difference in the densities.
+
+### Algorithm
+
+The leaves of a histogram are disjoint cells listed left to right. Take M as the larger of the two D. A leaf at
+depth k with label l is the run of depth-M cells
+
+    [(l - 2^k) · 2^(M-k), (l - 2^k + 1) · 2^(M-k))
+
+on the line of depth-M cells, numbered left to right from 0. Dropping the leading bit keeps every end at most
+2^M <= 2^127 (the root's run ends at exactly 2^127 when M = 127), so it fits in an unsigned UHUGEINT for M up to
+127, not in a signed HUGEINT. Both leaf lists become sorted lists of disjoint runs, and one
+merge over their end points visits every piece: O(La + Lb), with no hashing and no collation. v0.2.0's MDE
+puts its candidates on a common partition by collating them (`mrpOperate`), the code its fixes 1 and 8
+corrected (Section 15); the merge of runs needs no guess about which histogram is finer.
+
+The root volume cancels. A run of m depth-M cells inside a leaf of depth k with count c holds the probability
+
+    c/n · m · 2^-(M-k),
+
+so a piece contributes `|c_a/n_a · 2^-(M-k_a) - c_b/n_b · 2^-(M-k_b)| · m` for `'finer'` (a histogram without a
+leaf over the piece contributes 0), and `|P_a - P_b|` with each P summed over the piece for `'coarser'`. The
+distance is a function of counts, n and depths, and needs no volume at all. `ldexp` gives the powers of two;
+the sum is compensated (Neumaier, as on the coarsening path), so its rounding error stays near machine
+precision times the sum of the terms, which is at most 2.
+
+### Using it
+
+Distances between consecutive windows:
+
+    WITH w AS (
+      SELECT minute, rp_select(rp_histogram(x, lo, hi, 40, keep_cells := false)) AS h
+      FROM events GROUP BY minute)
+    SELECT minute, rp_l1_distance(h, lag(h) OVER (ORDER BY minute)) AS shift FROM w;
+
+Against a reference of the last hour, built exactly from stored states (this needs the cells, so not
+`keep_cells := false`):
+
+    SELECT rp_l1_distance(
+             (SELECT rp_from_blob(reduce(list(blob), lambda s, b: rp_merge_states(s, b))) FROM states
+              WHERE states.minute >= now.minute - INTERVAL 1 HOUR AND states.minute < now.minute),
+             now.h) AS shift
+    FROM now;
+
+Where the latest shift happened: `SELECT * FROM rp_l1_parts(old.h, new.h) ORDER BY contribution DESC LIMIT
+10`, and each label maps to a box (Section 1); for a row with `remainder = true` that box is the whole leaf,
+larger than the piece, whose size is the row's `volume`.
+
+Two estimates of one density are not 0 apart: each has its own sampling noise, which grows with the number of
+leaves. Under a count threshold (SEB) the number of leaves grows with n, so the noise does not fall with n: two
+uniform samples on [0, 1]^2 at D = 30 with the default threshold are 0.43 apart at n = 5,000 and 0.42 at
+n = 200,000, and `at := 'coarser'` trims that only to 0.41 and 0.40. Selected histograms (`rp_select`) have
+few leaves: the same pairs are 0 and 0.006 apart, at the cost of missing shifts smaller than a selected leaf.
+So compare selected histograms, and take a shift as a distance well above the noise. Two ways to find its
+level without a model: split one window in two by a hash of the row and take the distance of the halves; or
+take the distances between windows known to be quiet.
+
+### Tests
+
+- Properties in `test/sql/rp_l1.test`: `L1(a, a) = 0`; 2 for histograms with disjoint supports; symmetry; the
+  triangle inequality on three; `'coarser' <= 'finer'`; the `contribution`s of `rp_l1_parts` add up to the
+  distance; the same distance after `lo` and `hi` are scaled (the root volume cancels); NULL and error cases,
+  among them different boxes with an empty histogram (an error, not a NULL).
+- A 1D case worked by hand, like the tie case in `test/sql/rp_coarsen.test`.
+- The explainer notebook (section 12): the distance recomputed by a recursion over the tree, which shares nothing
+  with the merge of runs, asserted against rp.
+- Ephyra P8 against the model (`test/ephyra`): random pairs of histograms on one box, different D and
+  thresholds; P3 sends malformed histograms to both functions.
+- v0.2.0 has no L1 distance between two estimates; `CompareL1.scala` checks rp against its L1 evaluator
+  (above).
+
+### Not in it
+
+Histograms on different boxes (the frames). Other divergences: the same merge gives any `∫ g(f_a, f_b)`, but
+the Kullback-Leibler divergence is infinite wherever one density is 0 and the other is not, which empty leaves
+make common, and L1 is the one the estimator's guarantees are about. A significance test: the noise baselines
+above give a scale, not a p-value; a permutation test over the rows is possible but is a pass over the data per
+permutation.
 
 ## 17. The shared test vectors of SparkDensityTree v0.2.0 (`make vectors`)
 

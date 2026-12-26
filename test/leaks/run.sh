@@ -81,7 +81,7 @@ if ! grep -q 'leaks workload done' "$WORK/rp.log"; then
 	exit 1
 fi
 # every deliberate error path was reached
-for expected in 'maximum execution time' 'rp_max_cells = 1000' 'between 0 and 127' "not 'nope'" 'one column of points' 'has min > max'; do
+for expected in 'maximum execution time' 'rp_max_cells = 1000' 'between 0 and 127' "not 'nope'" 'one column of points' 'has min > max' 'rp_l1_parts: the histograms must have the same root box'; do
 	if ! grep -qF "$expected" "$WORK/rp.log"; then
 		cat "$WORK/rp.log" >&2
 		echo "test_leaks: the expected error '$expected' did not occur" >&2
