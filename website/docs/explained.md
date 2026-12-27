@@ -241,3 +241,33 @@ Sorted by rp's $L_1$, the rows are also sorted by the MLP's accuracy, so rp's me
 decides how learnable each dataset is. rp's own classifier comes within 0.024 of the MLP on every dataset. For the
 Gaussian the exact ceiling is 0.6628; rp's estimate reads 0.678, a little high, as sampling noise makes it. rp's
 figures are one data seed; the MLP's are the article's means over 25 networks.
+
+### Anscombe's quartet
+
+The classic of the kind: four datasets of 11 points (F. J. Anscombe, *Graphs in Statistical Analysis*, The American
+Statistician 27(1): 17–21, 1973) with the same means, variances, correlation 0.816 and regression line
+y = 3.00 + 0.500x. The notebook draws rp's leaves for each, and the $L_1$ distances between them at three
+resolutions:
+
+| *rp:* $L_1$ at | I–II | I–III | I–IV | II–III | II–IV | III–IV |
+|---|---|---|---|---|---|---|
+| D = 4, threshold 1 | 0.36 | 0.73 | 1.45 | 0.73 | 1.64 | 1.27 |
+| D = 6, threshold 1 | 0.55 | 0.82 | 1.77 | 1.09 | 1.64 | 1.64 |
+| D = 10, threshold 2 | 0.73 | 0.82 | 1.72 | 1.09 | 1.82 | 1.73 |
+
+Dataset IV, ten points on one vertical line and one outlier, is far from each of the others at every resolution.
+Among I, II and III the distances move with the resolution: 11 points are too few for a histogram to say how
+different those shapes are.
+
+### The Datasaurus Dozen
+
+Its successor: thirteen datasets of 142 points, one of them a dinosaur, with the same means, standard deviations
+and correlation to two decimals (J. Matejka and G. Fitzmaurice, *Same Stats, Different Graphs*, CHI 2017; data
+from the `datasauRus` R package, MIT). With 142 points rp's leaves follow each shape, and all 78 pairs are far
+apart at every resolution:
+
+| *rp:* $L_1$ at | closest pair | median of the 78 pairs | farthest pair |
+|---|---|---|---|
+| D = 8, threshold 3 | 0.94 (dino, slant_down) | 1.45 | 1.92 (dots, wide_lines) |
+| D = 10, threshold 3 | 1.00 (dino, slant_up) | 1.59 | 1.97 (x_shape, dots) |
+| D = 12, threshold 2 | 1.14 (dino, slant_up) | 1.72 | 1.98 (dots, circle) |

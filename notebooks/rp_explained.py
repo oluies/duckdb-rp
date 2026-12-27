@@ -521,5 +521,194 @@ def _(con, math, mo, np, plt):
     return
 
 
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### Anscombe's quartet
+
+    The classic of the kind: four datasets of 11 points that F. J. Anscombe built in 1973 (*Graphs in
+    Statistical Analysis*, The American Statistician 27(1): 17–21; values from
+    [Wikipedia](https://en.wikipedia.org/wiki/Anscombe%27s_quartet)). They share the mean and variance of each
+    column, the correlation and the regression line, and look nothing alike. The panels below draw rp's actual
+    leaves for each dataset, coloured by density, under its 11 points. Eleven points are very few for a density
+    estimate, so the distances are shown at three resolutions: what holds at all three is what the data can
+    support.
+    """)
+    return
+
+
+@app.cell
+def _(Rectangle, con, mo, np, plt):
+    _x = [10.0, 8.0, 13.0, 9.0, 11.0, 14.0, 6.0, 4.0, 12.0, 7.0, 5.0]
+    quartet = {
+        "I": (_x, [8.04, 6.95, 7.58, 8.81, 8.33, 9.96, 7.24, 4.26, 10.84, 4.82, 5.68]),
+        "II": (_x, [9.14, 8.14, 8.74, 8.77, 9.26, 8.10, 6.13, 3.10, 9.13, 7.26, 4.74]),
+        "III": (_x, [7.46, 6.77, 12.74, 7.11, 7.81, 8.84, 6.08, 5.39, 8.15, 6.42, 5.73]),
+        "IV": ([8.0] * 7 + [19.0] + [8.0] * 3, [6.58, 5.76, 7.71, 8.84, 8.47, 7.04, 5.25, 12.50, 5.56, 7.91, 6.89]),
+    }
+    _stats = []
+    for _k, (_a, _b) in quartet.items():
+        _a, _b = np.array(_a), np.array(_b)
+        _slope, _icept = np.polyfit(_a, _b, 1)
+        _r = np.corrcoef(_a, _b)[0, 1]
+        # the shared values, to the precision Wikipedia states them
+        assert abs(_a.mean() - 9) < 1e-9 and abs(_a.var(ddof=1) - 11) < 1e-9, _k
+        assert abs(_b.mean() - 7.50) < 0.005 and abs(_b.var(ddof=1) - 4.125) < 0.003, _k
+        assert abs(_r - 0.816) < 0.0015 and abs(_icept - 3.00) < 0.005 and abs(_slope - 0.500) < 0.0005, _k
+        _stats.append(f"| {_k} | {_a.mean():.2f} | {_b.mean():.2f} | {_a.var(ddof=1):.2f} | {_b.var(ddof=1):.3f} "
+                      f"| {_r:.3f} | y = {_icept:.2f} + {_slope:.3f} x |")
+
+    _xs = [v for a, _ in quartet.values() for v in a]
+    _ys = [v for _, b in quartet.values() for v in b]
+    _lo, _hi = con.execute("SELECT b.lo, b.hi FROM (SELECT rp_root_box($1::DOUBLE[], $2::DOUBLE[]) AS b)",
+                           [[min(_xs), min(_ys)], [max(_xs), max(_ys)]]).fetchone()
+    _resolutions = [(4, 1), (6, 1), (10, 2)]  # (D, threshold)
+
+    def _fit(k, depth, threshold):
+        _a, _b = quartet[k]
+        con.execute("CREATE OR REPLACE TEMP TABLE quartet_pts AS SELECT unnest($1::DOUBLE[]) AS a, "
+                    "unnest($2::DOUBLE[]) AS b", [_a, _b])
+        con.execute(f"CREATE OR REPLACE TABLE quartet_{k} AS SELECT rp_histogram([a, b], {_lo}, {_hi}, {depth}, "
+                    f"threshold := {threshold}) AS h FROM quartet_pts")
+
+    _l1 = {}
+    for _depth, _thr in _resolutions:
+        for _k in quartet:
+            _fit(_k, _depth, _thr)
+        for _i, _p in enumerate(quartet):
+            for _q in list(quartet)[_i + 1:]:
+                _l1[(_depth, _p, _q)] = con.execute(
+                    f"SELECT rp_l1_distance((SELECT h FROM quartet_{_p}), (SELECT h FROM quartet_{_q}))").fetchone()[0]
+    for _depth, _ in _resolutions:  # what 11 points support: IV is far from each of the others at every resolution
+        assert all(_l1[(_depth, _p, "IV")] > 1.2 for _p in ("I", "II", "III")), _l1
+
+    def _rect(label):  # a leaf's box, as in the SEB/SPC figure above
+        _low, _high = list(_lo), list(_hi)
+        _d = label.bit_length() - 1
+        for _j, _axis in enumerate(split_order(_lo, _hi, _d)):
+            _mid = (_low[_axis] + _high[_axis]) / 2.0
+            _low[_axis], _high[_axis] = ((_mid, _high[_axis]) if (label >> (_d - _j - 1)) & 1
+                                         else (_low[_axis], _mid))
+        return _low, _high
+
+    _fig, _axes = plt.subplots(1, 4, figsize=(15, 3.4), sharex=True, sharey=True)
+    for _ax, _k in zip(_axes, quartet, strict=True):
+        _fit(_k, 6, 1)  # the middle resolution, drawn
+        _leaves = con.execute(f"SELECT label, density FROM rp_leaves((SELECT h FROM quartet_{_k}))").fetchall()
+        _top = max(d for _, d in _leaves)
+        for _label, _density in _leaves:
+            (_x0, _y0), (_x1, _y1) = _rect(int(_label))
+            _ax.add_patch(Rectangle((_x0, _y0), _x1 - _x0, _y1 - _y0, facecolor=plt.cm.viridis(_density / _top),
+                                    edgecolor="white", lw=0.6))
+        _ax.scatter(*quartet[_k], s=12, c="black")
+        _ax.set(xlim=(2, 20), ylim=(2, 14), title=f"{_k}: {len(_leaves)} leaves (D = 6)")
+    _fig.tight_layout()
+
+    _pairs = [(p, q) for i, p in enumerate(quartet) for q in list(quartet)[i + 1:]]
+    _l1_rows = "\n".join(f"| D = {d}, threshold {t} | " + " | ".join(f"{_l1[(d, p, q)]:.2f}" for p, q in _pairs) + " |"
+                         for d, t in _resolutions)
+    mo.vstack([
+        mo.md("| dataset | mean $x$ | mean $y$ | var $x$ | var $y$ | $r$ | regression |\n|---|---|---|---|---|---|---|\n"
+              + "\n".join(_stats)),
+        _fig,
+        mo.md("| *rp:* $L_1$ at | " + " | ".join(f"{p}–{q}" for p, q in _pairs) + " |\n|---|"
+              + "---|" * len(_pairs) + "\n" + _l1_rows +
+              "\n\n**Reading it.** Every statistic in the first table is the same on every row. rp's leaves are not: "
+              "IV, ten points on one vertical line and one outlier, is far from each of the others at every "
+              "resolution. Among I, II and III the distances move with the resolution, because 11 points are too "
+              "few for a histogram to say how different those shapes are; it would need more data. The correlation "
+              "cannot see even IV's difference."),
+    ])
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### The Datasaurus Dozen
+
+    Its successor: thirteen datasets of 142 points each, one of them a dinosaur, which share the mean and standard
+    deviation of each column and the correlation to two decimals (J. Matejka and G. Fitzmaurice, *Same Stats,
+    Different Graphs*, CHI 2017; the data as the `datasauRus` R package distributes it, MIT, in
+    `notebooks/data/datasaurus/`). With 142 points instead of 11, a histogram can say much more: the panels draw
+    each dataset's rp leaves, and the table gives the distances between all 78 pairs at three resolutions.
+    """)
+    return
+
+
+@app.cell
+def _(Rectangle, con, mo, np, plt):
+    import csv
+    from collections import defaultdict
+
+    _path = mo.notebook_dir() / "data" / "datasaurus" / "DatasaurusDozen-Long.tsv"
+    dozen = defaultdict(list)
+    with open(_path) as _f:
+        for _row in csv.DictReader(_f, delimiter="\t"):
+            dozen[_row["dataset"]].append((float(_row["x"]), float(_row["y"])))
+    _names = list(dozen)
+    assert len(_names) == 13 and all(len(v) == 142 for v in dozen.values())
+    for _k, _v in dozen.items():  # the shared statistics, to the two decimals the paper keeps
+        _a = np.array(_v)
+        assert abs(_a[:, 0].mean() - 54.26) < 0.015 and abs(_a[:, 1].mean() - 47.83) < 0.015, _k
+        assert abs(_a[:, 0].std(ddof=1) - 16.76) < 0.015 and abs(_a[:, 1].std(ddof=1) - 26.93) < 0.015, _k
+        assert abs(np.corrcoef(_a.T)[0, 1] + 0.065) < 0.0075, _k
+
+    _all = np.array([p for v in dozen.values() for p in v])
+    _lo, _hi = con.execute("SELECT b.lo, b.hi FROM (SELECT rp_root_box($1::DOUBLE[], $2::DOUBLE[]) AS b)",
+                           [_all.min(0).tolist(), _all.max(0).tolist()]).fetchone()
+    _resolutions = [(8, 3), (10, 3), (12, 2)]  # (D, threshold)
+
+    def _fit(i, depth, threshold):
+        _a = np.array(dozen[_names[i]])
+        con.execute("CREATE OR REPLACE TEMP TABLE dozen_pts AS SELECT unnest($1::DOUBLE[]) AS a, "
+                    "unnest($2::DOUBLE[]) AS b", [_a[:, 0].tolist(), _a[:, 1].tolist()])
+        con.execute(f"CREATE OR REPLACE TABLE dozen_{i} AS SELECT rp_histogram([a, b], {_lo}, {_hi}, {depth}, "
+                    f"threshold := {threshold}) AS h FROM dozen_pts")
+
+    _summary, _closest = [], 2.0
+    for _depth, _thr in _resolutions:
+        for _i in range(len(_names)):
+            _fit(_i, _depth, _thr)
+        _d = sorted((con.execute(f"SELECT rp_l1_distance((SELECT h FROM dozen_{i}), (SELECT h FROM dozen_{j}))")
+                     .fetchone()[0], _names[i], _names[j]) for i in range(len(_names)) for j in range(i + 1, len(_names)))
+        assert _d[0][0] > 0.7, _d[0]  # every pair far apart at every resolution
+        _closest = min(_closest, _d[0][0])
+        _summary.append(f"| D = {_depth}, threshold {_thr} | {_d[0][0]:.2f} ({_d[0][1]}, {_d[0][2]}) | "
+                        f"{_d[len(_d) // 2][0]:.2f} | {_d[-1][0]:.2f} ({_d[-1][1]}, {_d[-1][2]}) |")
+
+    def _rect(label):
+        _low, _high = list(_lo), list(_hi)
+        _n = label.bit_length() - 1
+        for _j, _axis in enumerate(split_order(_lo, _hi, _n)):
+            _mid = (_low[_axis] + _high[_axis]) / 2.0
+            _low[_axis], _high[_axis] = ((_mid, _high[_axis]) if (label >> (_n - _j - 1)) & 1
+                                         else (_low[_axis], _mid))
+        return _low, _high
+
+    _fig, _axes = plt.subplots(3, 5, figsize=(15, 9), sharex=True, sharey=True)
+    for _ax in _axes.flat[len(_names):]:
+        _ax.axis("off")
+    for _i, (_ax, _k) in enumerate(zip(_axes.flat, _names)):
+        _fit(_i, 10, 3)  # the middle resolution, drawn
+        _leaves = con.execute(f"SELECT label, density FROM rp_leaves((SELECT h FROM dozen_{_i}))").fetchall()
+        _top = max(d for _, d in _leaves)
+        for _label, _density in _leaves:
+            (_x0, _y0), (_x1, _y1) = _rect(int(_label))
+            _ax.add_patch(Rectangle((_x0, _y0), _x1 - _x0, _y1 - _y0, facecolor=plt.cm.viridis(_density / _top),
+                                    edgecolor="white", lw=0.4))
+        _ax.scatter(*np.array(dozen[_k]).T, s=3, c="black")
+        _ax.set(xlim=(10, 110), ylim=(-5, 105), title=f"{_k}: {len(_leaves)} leaves")
+    _fig.tight_layout()
+    mo.vstack([_fig, mo.md(
+        "| *rp:* $L_1$ at | closest pair | median of the 78 pairs | farthest pair |\n|---|---|---|---|\n"
+        + "\n".join(_summary) +
+        "\n\n**Reading it.** All thirteen have the same means, standard deviations and correlation, so by those "
+        "numbers they are one dataset. rp's leaves follow each shape, and every pair is far apart at every "
+        f"resolution: the closest pair at any of the three is {_closest:.2f} apart, where 2 means no overlap at "
+        "all.")])
+    return
+
+
 if __name__ == "__main__":
     app.run()
