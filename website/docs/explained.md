@@ -205,8 +205,9 @@ L_1(a, b) = \int |f_a - f_b| \, d\boldsymbol{x} \in [0, 2],
 $$
 
 and half of it is the largest difference in probability the two give to any one set. Both densities are constant
-on each leaf, so the integral is a sum over the pieces where a leaf of $a$ meets a leaf of $b$:
-$|f_a - f_b| \operatorname{vol}$ for each. `rp_l1_distance` visits the pieces in one merge of the two leaf
+on each leaf and 0 outside the leaves, so the integral is a sum of $|f_a - f_b| \operatorname{vol}$ over the
+pieces where a leaf of $a$ meets a leaf of $b$, and of $f \operatorname{vol}$ over the parts of either histogram's
+leaves that no leaf of the other covers. Two histograms with no overlap get the whole of both, $1 + 1 = 2$. `rp_l1_distance` visits the pieces in one merge of the two leaf
 lists; `at := 'coarser'` compares $|P_a - P_b|$ on the coarser of the two leaves instead. The notebook recomputes
 it by a recursion over the tree and asserts it against rp. Details: [SQL functions](./functions.md#rp_l1_distance-rp_l1_parts)
 and NOTES.md, Section 16.
