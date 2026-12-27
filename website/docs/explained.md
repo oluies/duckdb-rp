@@ -213,10 +213,25 @@ and NOTES.md, Section 16.
 
 ## 13. Same correlations, different densities
 
-A correlation matrix holds one number per pair of columns; a density holds the whole shape. The notebook builds
-five two-column datasets (a Gaussian, four XOR-like blobs, two rings, five clusters and a heavy-tailed Student t),
-whitens each and recolours it to one target, so all five have correlation 0.5. Their selected rp histograms, on
-one root box from `rp_root_box`, are at least 0.51 apart in $L_1$, against 0.16 between two samples of one
-Gaussian; the Gaussian and the XOR-like data, on which a two-layer MLP has been reported 66% and 99% accurate,
-are 1.40 apart. The construction follows
-[*Identical correlation matrices hid a 32.6-point MLP accuracy gap*](https://towardsdatascience.com/identical-correlation-matrices-hid-a-326-point-mlp-accuracy-gap/).
+A correlation matrix holds one number per pair of columns; a density holds the whole shape. The article
+[*Identical correlation matrices hid a 32.6-point MLP accuracy gap*](https://towardsdatascience.com/identical-correlation-matrices-hid-a-326-point-mlp-accuracy-gap/)
+builds five labelled datasets of two columns (Gaussian, XOR-like, rings, clusters, heavy-tailed) that share one
+correlation matrix over $(x_1, x_2, y)$, and one two-layer MLP reaches 66% on the Gaussian and 99% on the
+XOR-like. The notebook uses those exact datasets, from the article's code
+([Emmimal/correlation-blind](https://github.com/Emmimal/correlation-blind), MIT).
+
+With equal classes, the best accuracy any classifier can reach is $\tfrac12 + \tfrac14 L_1(f_{-1}, f_{+1})$, so
+the $L_1$ distance between rp's two class densities estimates each dataset's ceiling without training a model.
+Predicting the class whose density is higher is itself a classifier:
+
+| dataset | $L_1$ between the classes | ceiling | rp classifier, test accuracy | the article's MLP |
+|---|---|---|---|---|
+| Gaussian | 0.711 | 0.678 | 0.657 | 0.663 |
+| XOR-like | 1.975 | 0.994 | 0.991 | 0.990 |
+| Rings | 1.769 | 0.942 | 0.936 | 0.953 |
+| Clusters | 1.462 | 0.866 | 0.861 | 0.885 |
+| Heavy-tailed | 0.911 | 0.728 | 0.706 | 0.720 |
+
+The class densities rank the five datasets as the MLP does, and the rp classifier comes within 0.024 of it on each.
+For the Gaussian the exact ceiling is 0.6628, and rp's plug-in estimate reads 0.678, a little high, as sampling
+noise in $L_1$ makes it. rp's figures are one data seed; the MLP's are the article's means over 25 networks.

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["marimo", "duckdb==2.0.1", "numpy", "matplotlib"]
+# dependencies = ["marimo", "duckdb==2.0.1", "numpy", "matplotlib", "scipy"]
 # ///
 """rp, explained: every formula of the regular paving histogram, recomputed in Python and checked against the
 extension (an assertion per formula, so `make notebook` fails if they disagree).
@@ -435,77 +435,71 @@ def _(mo):
     mo.md(r"""
     ## 13. Same correlations, different densities
 
-    Five datasets of two columns can share one correlation matrix and still have nothing else in common: a
-    Gaussian, four XOR-like blobs, two rings, five clusters and a heavy-tailed Student t. Each is whitened (its own
-    mean and covariance removed) and recoloured to the same target, so every correlation is 0.5 to rounding; a
-    two-layer MLP trained on such data has been reported 66% accurate on the Gaussian and 99% on the XOR-like
-    one ([*Identical correlation matrices hid a 32.6-point MLP accuracy
-    gap*](https://towardsdatascience.com/identical-correlation-matrices-hid-a-326-point-mlp-accuracy-gap/); these
-    datasets follow its description, not its code). A correlation matrix holds one number per pair of columns; an rp histogram estimates the whole joint
-    density, and `rp_l1_distance` (section 12) says how far two of them are apart. The histograms share one root
-    box, from `rp_root_box` over all the datasets, at $D$ = its unit depth $+ \lceil \log_2 n \rceil$, and are
-    selected (`rp_select`), since unselected count-threshold trees are about 0.4 apart even on one density. Two
-    independent Gaussian samples give the noise level.
+    The article [*Identical correlation matrices hid a 32.6-point MLP accuracy
+    gap*](https://towardsdatascience.com/identical-correlation-matrices-hid-a-326-point-mlp-accuracy-gap/) builds
+    five labelled datasets of two columns, Gaussian, XOR-like, rings, clusters and heavy-tailed, that share one
+    Pearson correlation matrix over $(x_1, x_2, y)$ to rounding, and trains one two-layer MLP on each: 66% on the
+    Gaussian, 99% on the XOR-like. They are its exact datasets, from its code
+    ([Emmimal/correlation-blind](https://github.com/Emmimal/correlation-blind), MIT, copied to
+    `notebooks/correlation_blind_data.py`): 4,000 training and 20,000 test rows, data seed 0.
+
+    A correlation matrix holds one number per pair of columns; rp estimates each class's whole density. With
+    equal classes the best any classifier can do is $\tfrac{1}{2} + \tfrac{1}{4} L_1(f_{-1}, f_{+1})$, so the
+    $L_1$ distance between the two class densities (section 12) estimates each dataset's accuracy ceiling without
+    training a model; plugged in from samples it reads a little high. A classifier needs only the two densities
+    too: predict the class whose density at $x$ is higher. Each class gets a selected histogram (`rp_select`) of
+    its training rows, on one root box from `rp_root_box`.
     """)
     return
 
 
 @app.cell
 def _(con, math, mo, np, plt):
-    _n, _target = 20_000, np.array([[1.0, 0.5], [0.5, 1.0]])
+    import correlation_blind_data as cb
 
-    def _shapes(rng):
-        _xor = rng.choice([-1.0, 1.0], size=(_n, 2)) + 0.25 * rng.normal(size=(_n, 2))
-        _r = rng.choice([1.0, 3.0], size=_n) + 0.15 * rng.normal(size=_n)
-        _t = rng.uniform(0, 2 * np.pi, _n)
-        _centres = np.array([[-3, 0], [0, 3], [3, 0], [0, -3], [0, 0]])
-        return {"Gaussian": rng.normal(size=(_n, 2)), "XOR-like": _xor, "rings": np.c_[_r * np.cos(_t), _r * np.sin(_t)],
-                "clusters": _centres[rng.integers(0, 5, _n)] + 0.4 * rng.normal(size=(_n, 2)),
-                "heavy-tailed": rng.standard_t(3, size=(_n, 2))}
-
-    def _recolour(x):  # whiten with the sample's own covariance, then give it the target's
-        _z = x - x.mean(0)
-        _w = _z @ np.linalg.inv(np.linalg.cholesky(np.cov(_z, rowvar=False))).T
-        return _w @ np.linalg.cholesky(_target).T
-
-    shapes = {k: _recolour(v) for k, v in _shapes(np.random.default_rng(0)).items()}
-    shapes["Gaussian, a second sample"] = _recolour(_shapes(np.random.default_rng(1))["Gaussian"])
-    for _k, _v in shapes.items():
-        assert abs(np.corrcoef(_v, rowvar=False)[0, 1] - 0.5) < 1e-12, _k
-
-    _mins = np.min([v.min(0) for v in shapes.values()], 0).tolist()
-    _maxs = np.max([v.max(0) for v in shapes.values()], 0).tolist()
-    _lo, _hi, _unit = con.execute(
-        "SELECT b.lo, b.hi, b.unit_depth FROM (SELECT rp_root_box($1::DOUBLE[], $2::DOUBLE[]) AS b)", [_mins, _maxs]).fetchone()
-    _d = _unit + math.ceil(math.log2(_n))
-    for _i, (_k, _v) in enumerate(shapes.items()):
-        con.execute("CREATE OR REPLACE TEMP TABLE shape_pts AS SELECT unnest($1::DOUBLE[]) AS a, unnest($2::DOUBLE[]) AS b",
-                    [_v[:, 0].tolist(), _v[:, 1].tolist()])
-        con.execute(f"CREATE OR REPLACE TABLE shape_{_i} AS "
-                    f"SELECT rp_select(rp_histogram([a, b], {_lo}, {_hi}, {_d})) AS h FROM shape_pts")
-    _names = list(shapes)
-    l1 = {(a, b): con.execute(f"SELECT rp_l1_distance((SELECT h FROM shape_{i}), (SELECT h FROM shape_{j}))").fetchone()[0]
-          for i, a in enumerate(_names) for j, b in enumerate(_names)}
-    _noise = l1[("Gaussian", "Gaussian, a second sample")]
-    _apart = [l1[(a, b)] for i, a in enumerate(_names[:5]) for b in _names[i + 1:5]]
-    assert _noise < 0.2, _noise
-    assert min(_apart) > 2 * _noise, (min(_apart), _noise)  # measured: 0.514 against a noise of 0.155
-    assert l1[("Gaussian", "XOR-like")] > 1.0
-
+    _mlp = {"Gaussian": 0.663262, "XOR-like": 0.989586, "Rings": 0.95283, "Clusters": 0.884654,  # the article's
+            "Heavy-tailed": 0.720114}  # results/tables/summary_by_dataset.csv: means over 5 data and 5 init seeds
     _fig, _axes = plt.subplots(1, 5, figsize=(15, 3), sharex=True, sharey=True)
-    for _ax, _k in zip(_axes, _names[:5], strict=True):
-        _ax.scatter(*shapes[_k][:3000].T, s=1, alpha=0.4)
-        _ax.set_title(f"{_k}, r = {np.corrcoef(shapes[_k], rowvar=False)[0, 1]:.3f}")
-        _ax.set_xlim(-5, 5), _ax.set_ylim(-5, 5)
+    _rows, _ours = [], {}
+    for _ax, (_name, _fn) in zip(_axes, cb.MAIN.items(), strict=True):
+        _xtr, _ytr, _xte, _yte = cb.generate(_fn, 4000, 20000, 0)
+        assert np.abs(cb.corr3(_xtr, _ytr) - cb.TARGET_CORR).max() < 1e-12, _name
+        _all = np.vstack([_xtr, _xte])
+        _lo, _hi, _unit = con.execute("SELECT b.lo, b.hi, b.unit_depth FROM (SELECT rp_root_box($1::DOUBLE[], "
+                                      "$2::DOUBLE[]) AS b)", [_all.min(0).tolist(), _all.max(0).tolist()]).fetchone()
+        _d = _unit + math.ceil(math.log2(2000)) + 4
+        for _c, _t in ((-1, "class_neg"), (1, "class_pos")):
+            _x = _xtr[_ytr == _c]
+            con.execute("CREATE OR REPLACE TEMP TABLE class_pts AS SELECT unnest($1::DOUBLE[]) AS a, "
+                        "unnest($2::DOUBLE[]) AS b", [_x[:, 0].tolist(), _x[:, 1].tolist()])
+            con.execute(f"CREATE OR REPLACE TABLE {_t} AS "
+                        f"SELECT rp_select(rp_histogram([a, b], {_lo}, {_hi}, {_d})) AS h FROM class_pts")
+            _ax.scatter(*_x[:1500].T, s=1, alpha=0.4, label=f"y = {_c}")
+        _l1 = con.execute("SELECT rp_l1_distance((SELECT h FROM class_pos), (SELECT h FROM class_neg))").fetchone()[0]
+        con.execute("CREATE OR REPLACE TEMP TABLE test_pts AS SELECT unnest($1::DOUBLE[]) AS a, unnest($2::DOUBLE[]) "
+                    "AS b, unnest($3::DOUBLE[]) AS y", [_xte[:, 0].tolist(), _xte[:, 1].tolist(), _yte.tolist()])
+        _acc = con.execute("""
+            SELECT avg(CASE WHEN fp > fm THEN (y > 0)::INT WHEN fp < fm THEN (y < 0)::INT ELSE 0.5 END)
+            FROM (SELECT y, rp_density((SELECT h FROM class_pos), [a, b]) AS fp,
+                         rp_density((SELECT h FROM class_neg), [a, b]) AS fm FROM test_pts)""").fetchone()[0]
+        _ours[_name] = _acc
+        _ax.set_title(_name)
+        _rows.append(f"| {_name} | {_l1:.3f} | {0.5 + _l1 / 4:.3f} | {_acc:.3f} | {_mlp[_name]:.3f} |")
+        if _name == "Gaussian":
+            _gauss_ceiling = 0.5 + _l1 / 4
+    _axes[0].legend(markerscale=8)
     _fig.tight_layout()
-    _rows = "\n".join(f"| {a} | " + " | ".join(f"{l1[(a, b)]:.3f}" for b in _names) + " |" for a in _names)
+    _bayes = cb.gaussian_bayes_accuracy()
+    assert sorted(_ours, key=_ours.get) == sorted(_mlp, key=_mlp.get), (_ours, _mlp)  # the same ranking
+    assert max(abs(_ours[k] - _mlp[k]) for k in _mlp) < 0.04, _ours
+    assert abs(_gauss_ceiling - _bayes) < 0.03, (_gauss_ceiling, _bayes)
     mo.vstack([_fig, mo.md(
-        f"Root box {_lo} to {_hi} (unit depth {_unit}), $D$ = {_d}. `rp_l1_distance` between the selected histograms "
-        "(0 the same density, 2 no overlap):\n\n| | " + " | ".join(_names) + " |\n|---|" + "---|" * len(_names) + "\n" +
-        _rows + f"\n\nTwo samples of one Gaussian are {_noise:.3f} apart; every two different shapes at least "
-        f"{min(_apart):.3f}, though all five have the same correlation matrix. Gaussian and XOR-like, the pair whose MLP "
-        f"accuracies differ by 33 points, are {l1[('Gaussian', 'XOR-like')]:.3f} apart: half of it, "
-        f"{l1[('Gaussian', 'XOR-like')] / 2:.2f}, is the largest difference in probability the two give to any one set.")])
+        "| dataset | $L_1$ between the classes | ceiling, $\\tfrac12 + \\tfrac14 L_1$ | rp classifier, test accuracy "
+        "| the article's MLP |\n|---|---|---|---|---|\n" + "\n".join(_rows) +
+        f"\n\nAll five have one correlation matrix; the class densities rank them as the MLP does, and the rp "
+        f"classifier, which trains nothing, comes within {max(abs(_ours[k] - _mlp[k]) for k in _mlp):.3f} of the "
+        f"MLP on each. For the Gaussian the exact ceiling is known: {_bayes:.4f} (the article's "
+        f"`gaussian_bayes_accuracy`), and rp's estimate from 2,000 rows per class is {_gauss_ceiling:.4f}.")])
     return
 
 
