@@ -1,5 +1,6 @@
 // The coarsening path and model selection (rp_coarsen.hpp).
 #include "rp_coarsen.hpp"
+#include "rp_sum.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -11,22 +12,6 @@
 namespace rp {
 
 namespace {
-
-//! Neumaier-compensated sum, so that a long path of incremental updates does not drift.
-class Sum {
-public:
-	void Add(double x) {
-		const double t = sum_ + x;
-		comp_ += std::fabs(sum_) >= std::fabs(x) ? (sum_ - t) + x : (x - t) + sum_;
-		sum_ = t;
-	}
-	double Value() const {
-		return sum_ + comp_;
-	}
-
-private:
-	double sum_ = 0, comp_ = 0;
-};
 
 //! A leaf's terms of the log-likelihood and the LOO-CV score.
 struct Terms {

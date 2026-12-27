@@ -219,6 +219,8 @@ fn check(m: &Mutation) -> ephyra::TestResult {
         s.section(&format!("SELECT rp_density(({h}), x) FROM pts"));
         s.section(&format!("SELECT count(*) FROM rp_coarsening_path(({h}))"));
         s.section(&format!("SELECT (rp_select(({h}))).n"));
+        s.section(&format!("SELECT rp_l1_distance(({h}), (SELECT h FROM h))"));
+        s.section(&format!("SELECT count(*) FROM rp_l1_parts(({h}), (SELECT h FROM h), at := 'coarser')"));
         secs.push((what, "select", consistency(&mut s, &format!("SELECT rp_select(({h}))"))));
         secs.push((what, "roundtrip", consistency(&mut s, &format!("SELECT rp_from_blob(rp_to_blob(({h})))"))));
     }

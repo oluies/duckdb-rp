@@ -87,6 +87,9 @@ struct Paving {
 	//! Volume of any cell at depth k: root_volume * 2^-k.
 	double VolumeAt(int k) const;
 	bool SameGeometry(const Paving &o) const;
+	//! The same dimension and root box, D aside: then a label names the same cell in both (the split order of one
+	//! is a prefix of the other's).
+	bool SameBox(const Paving &o) const;
 };
 
 //! Axis split at each of the first `depth` levels: the first (lowest index) widest coordinate, the split

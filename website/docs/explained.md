@@ -194,3 +194,19 @@ $$
 Thresholded leaves alone would not merge correctly. Two halves with 2 points each in a cell, at threshold 3,
 are each a single leaf, but together the cell holds 4 and must split. The test suite has this case. Both
 histograms must have the same root box, $D$, priority and threshold.
+
+## 12. The L1 distance between two histograms
+
+Not from the paper: rp's own measure of how far two histograms' densities are apart, for comparing windows of
+data. On the same root box,
+
+$$
+L_1(a, b) = \int |f_a - f_b| \, d\boldsymbol{x} \in [0, 2],
+$$
+
+and half of it is the largest difference in probability the two give to any one set. Both densities are constant
+on each leaf, so the integral is a sum over the pieces where a leaf of $a$ meets a leaf of $b$:
+$|f_a - f_b| \operatorname{vol}$ for each. `rp_l1_distance` visits the pieces in one merge of the two leaf
+lists; `at := 'coarser'` compares $|P_a - P_b|$ on the coarser of the two leaves instead. The notebook recomputes
+it by a recursion over the tree and asserts it against rp. Details: [SQL functions](./functions.md#rp_l1_distance-rp_l1_parts)
+and NOTES.md, Section 16.

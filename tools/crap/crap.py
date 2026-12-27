@@ -29,7 +29,7 @@ DUCKDB_BUILD = os.path.join(BUILD, "duckdb")
 CORE = sorted(glob.glob(os.path.join(ROOT, "src", "core", "*.cpp")))
 COVERAGE_FLAGS = ["-fprofile-instr-generate", "-fcoverage-mapping", "-O0", "-g"]
 TEST_SOURCES = {
-    "test_core": [os.path.join(ROOT, "test", "core", f) for f in ("test_core.cpp", "test_hist.cpp")],
+    "test_core": [os.path.join(ROOT, "test", "core", f) for f in ("test_core.cpp", "test_hist.cpp", "test_distance.cpp")],
     "test_threads": [os.path.join(ROOT, "test", "core", "test_threads.cpp")],
 }
 SCORER = os.path.join(ROOT, "tools", "crap", "crap_cpp.py")

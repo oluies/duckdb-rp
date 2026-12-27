@@ -15,7 +15,7 @@ sidebar_position: 7
 | `make test_leaks` | no memory leaks over every function, its errors and an interrupted stream (LeakSanitizer on Linux, `leaks` on macOS) |
 | `make crap` | CRAP < 10 for every C++ function, complexity from lizard times coverage from clang |
 | `make vectors` | rp against SparkDensityTree v0.2.0's shared test vectors: `rp_cell`, `rp_root_box` and the SEB tree |
-| `make compare_reference` | rp against the SparksInTheDark reference (Spark), exact; `RP_REFERENCE=sdt` against SparkDensityTree v0.2.0 |
+| `make compare_reference` | rp against the SparksInTheDark reference (Spark), exact; `RP_REFERENCE=sdt` against SparkDensityTree v0.2.0, with `rp_l1_distance` against its L1 evaluator |
 | `make notebook` | runs the marimo notebook against the build and exports HTML |
 | `make anomaly` | runs the anomaly detection notebook against the build and exports HTML |
 | `make odds_data` | downloads the 14 ODDS datasets for the anomaly notebook's real-data section |
