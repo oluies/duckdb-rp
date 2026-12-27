@@ -563,7 +563,8 @@ the distance says nothing about them. Report `n_skipped` next to it when the box
 - `a` and `b` need the same `dim`, `lo` and `hi`, compared exactly. The box fixes the split order (Section 2),
   so then a label names the same cell in both. Their D, priority, threshold, selection and `keep_cells` may
   differ: only the leaves are read. A different box is an error, "rp_l1_distance: the histograms must have the
-  same root box"; comparing different boxes needs the frames of v0.2.0 (Section 15) and is not part of this.
+  same root box"; with different boxes a label names different cells, so comparing them is not part of this.
+  Choose one box up front: under `rp_root_box`'s `centred` kind the boxes of separate samples nest (Section 18).
 - NULL if either argument is NULL, so `lag(h) OVER (...)` gives NULL on the first row. Also NULL if either has
   `n = 0`, which has no density.
 - `rp_l1_parts` has one row per piece of the comparison, and its `contribution`s add up to the distance, so
@@ -617,12 +618,15 @@ Distances between consecutive windows:
     SELECT minute, rp_l1_distance(h, lag(h) OVER (ORDER BY minute)) AS shift FROM w;
 
 Against a reference of the last hour, built exactly from stored states (this needs the cells, so not
-`keep_cells := false`):
+`keep_cells := false`), and selected after the merge: `rp_merge_states` rebuilds the threshold tree from the
+cells, so a merged state is never selected, even one merged from selected states (`test/sql/rp_merge.test`).
+Unselected, the comparison reports the noise of below as a shift (0.43 on 60 quiet minutes of 2,000 uniform
+points each; selected, 0.035):
 
     SELECT rp_l1_distance(
-             (SELECT rp_from_blob(reduce(list(blob), lambda s, b: rp_merge_states(s, b))) FROM states
+             (SELECT rp_select(rp_from_blob(reduce(list(blob), lambda s, b: rp_merge_states(s, b)))) FROM states
               WHERE states.minute >= now.minute - INTERVAL 1 HOUR AND states.minute < now.minute),
-             now.h) AS shift
+             rp_select(now.h)) AS shift
     FROM now;
 
 Where the latest shift happened: `SELECT * FROM rp_l1_parts(old.h, new.h) ORDER BY contribution DESC LIMIT
@@ -654,7 +658,8 @@ take the distances between windows known to be quiet.
 
 ### Not in it
 
-Histograms on different boxes (the frames). Other divergences: the same merge gives any `∫ g(f_a, f_b)`, but
+Histograms on different boxes: a label names different cells there (choose one box up front, as above).
+Other divergences: the same merge gives any `∫ g(f_a, f_b)`, but
 the Kullback-Leibler divergence is infinite wherever one density is 0 and the other is not, which empty leaves
 make common, and L1 is the one the estimator's guarantees are about. A significance test: the noise baselines
 above give a scale, not a p-value; a permutation test over the rows is possible but is a pass over the data per
