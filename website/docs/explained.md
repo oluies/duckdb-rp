@@ -210,3 +210,13 @@ $|f_a - f_b| \operatorname{vol}$ for each. `rp_l1_distance` visits the pieces in
 lists; `at := 'coarser'` compares $|P_a - P_b|$ on the coarser of the two leaves instead. The notebook recomputes
 it by a recursion over the tree and asserts it against rp. Details: [SQL functions](./functions.md#rp_l1_distance-rp_l1_parts)
 and NOTES.md, Section 16.
+
+## 13. Same correlations, different densities
+
+A correlation matrix holds one number per pair of columns; a density holds the whole shape. The notebook builds
+five two-column datasets (a Gaussian, four XOR-like blobs, two rings, five clusters and a heavy-tailed Student t),
+whitens each and recolours it to one target, so all five have correlation 0.5. Their selected rp histograms, on
+one root box from `rp_root_box`, are at least 0.51 apart in $L_1$, against 0.16 between two samples of one
+Gaussian; the Gaussian and the XOR-like data, on which a two-layer MLP has been reported 66% and 99% accurate,
+are 1.40 apart. The construction follows
+[*Identical correlation matrices hid a 32.6-point MLP accuracy gap*](https://towardsdatascience.com/identical-correlation-matrices-hid-a-326-point-mlp-accuracy-gap/).

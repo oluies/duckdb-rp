@@ -26,7 +26,7 @@ def _():
     import numpy as np
     from matplotlib.patches import Rectangle
 
-    return Counter, Rectangle, duckdb, math, mo, os, plt
+    return Counter, Rectangle, duckdb, math, mo, np, os, plt
 
 
 @app.cell
@@ -36,7 +36,7 @@ def _(mo):
 
     Sections 1 to 11 each state a formula from Sainudiin, Tucker & Wiklund,
     [*Scalable Multivariate Histograms*](https://arxiv.org/abs/2012.14847); section 12 is rp's own L1 distance
-    between two histograms. Each computes its formula here in plain Python and **asserts** that the `rp`
+    between two histograms, and section 13 uses it on datasets with one correlation matrix. Each computes its formula here in plain Python and **asserts** that the `rp`
     extension gives the same answer. The docs page
     [rp explained](https://oluies.github.io/duckdb-rp/explained/) annotates the same formulas.
     """)
@@ -427,6 +427,85 @@ def _(D, HI, LO, checks, con, math, mo, n_in, root_volume):
     assert n_in == sum(c for _, c in _leaves("SELECT h FROM h_seb"))
     mo.md("| histograms | at | `rp_l1_distance` |\n|---|---|---|\n" + "\n".join(_rows) +
           "\n\nEach equals the recursion, and `rp_l1_parts`' contributions add up to it.")
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ## 13. Same correlations, different densities
+
+    Five datasets of two columns can share one correlation matrix and still have nothing else in common: a
+    Gaussian, four XOR-like blobs, two rings, five clusters and a heavy-tailed Student t. Each is whitened (its own
+    mean and covariance removed) and recoloured to the same target, so every correlation is 0.5 to rounding; a
+    two-layer MLP trained on such data has been reported 66% accurate on the Gaussian and 99% on the XOR-like
+    one ([*Identical correlation matrices hid a 32.6-point MLP accuracy
+    gap*](https://towardsdatascience.com/identical-correlation-matrices-hid-a-326-point-mlp-accuracy-gap/); these
+    datasets follow its description, not its code). A correlation matrix holds one number per pair of columns; an rp histogram estimates the whole joint
+    density, and `rp_l1_distance` (section 12) says how far two of them are apart. The histograms share one root
+    box, from `rp_root_box` over all the datasets, at $D$ = its unit depth $+ \lceil \log_2 n \rceil$, and are
+    selected (`rp_select`), since unselected count-threshold trees are about 0.4 apart even on one density. Two
+    independent Gaussian samples give the noise level.
+    """)
+    return
+
+
+@app.cell
+def _(con, math, mo, np, plt):
+    _n, _target = 20_000, np.array([[1.0, 0.5], [0.5, 1.0]])
+
+    def _shapes(rng):
+        _xor = rng.choice([-1.0, 1.0], size=(_n, 2)) + 0.25 * rng.normal(size=(_n, 2))
+        _r = rng.choice([1.0, 3.0], size=_n) + 0.15 * rng.normal(size=_n)
+        _t = rng.uniform(0, 2 * np.pi, _n)
+        _centres = np.array([[-3, 0], [0, 3], [3, 0], [0, -3], [0, 0]])
+        return {"Gaussian": rng.normal(size=(_n, 2)), "XOR-like": _xor, "rings": np.c_[_r * np.cos(_t), _r * np.sin(_t)],
+                "clusters": _centres[rng.integers(0, 5, _n)] + 0.4 * rng.normal(size=(_n, 2)),
+                "heavy-tailed": rng.standard_t(3, size=(_n, 2))}
+
+    def _recolour(x):  # whiten with the sample's own covariance, then give it the target's
+        _z = x - x.mean(0)
+        _w = _z @ np.linalg.inv(np.linalg.cholesky(np.cov(_z, rowvar=False))).T
+        return _w @ np.linalg.cholesky(_target).T
+
+    shapes = {k: _recolour(v) for k, v in _shapes(np.random.default_rng(0)).items()}
+    shapes["Gaussian, a second sample"] = _recolour(_shapes(np.random.default_rng(1))["Gaussian"])
+    for _k, _v in shapes.items():
+        assert abs(np.corrcoef(_v, rowvar=False)[0, 1] - 0.5) < 1e-12, _k
+
+    _mins = np.min([v.min(0) for v in shapes.values()], 0).tolist()
+    _maxs = np.max([v.max(0) for v in shapes.values()], 0).tolist()
+    _lo, _hi, _unit = con.execute(
+        "SELECT b.lo, b.hi, b.unit_depth FROM (SELECT rp_root_box($1::DOUBLE[], $2::DOUBLE[]) AS b)", [_mins, _maxs]).fetchone()
+    _d = _unit + math.ceil(math.log2(_n))
+    for _i, (_k, _v) in enumerate(shapes.items()):
+        con.execute("CREATE OR REPLACE TEMP TABLE shape_pts AS SELECT unnest($1::DOUBLE[]) AS a, unnest($2::DOUBLE[]) AS b",
+                    [_v[:, 0].tolist(), _v[:, 1].tolist()])
+        con.execute(f"CREATE OR REPLACE TABLE shape_{_i} AS "
+                    f"SELECT rp_select(rp_histogram([a, b], {_lo}, {_hi}, {_d})) AS h FROM shape_pts")
+    _names = list(shapes)
+    l1 = {(a, b): con.execute(f"SELECT rp_l1_distance((SELECT h FROM shape_{i}), (SELECT h FROM shape_{j}))").fetchone()[0]
+          for i, a in enumerate(_names) for j, b in enumerate(_names)}
+    _noise = l1[("Gaussian", "Gaussian, a second sample")]
+    _apart = [l1[(a, b)] for i, a in enumerate(_names[:5]) for b in _names[i + 1:5]]
+    assert _noise < 0.2, _noise
+    assert min(_apart) > 2 * _noise, (min(_apart), _noise)  # measured: 0.514 against a noise of 0.155
+    assert l1[("Gaussian", "XOR-like")] > 1.0
+
+    _fig, _axes = plt.subplots(1, 5, figsize=(15, 3), sharex=True, sharey=True)
+    for _ax, _k in zip(_axes, _names[:5], strict=True):
+        _ax.scatter(*shapes[_k][:3000].T, s=1, alpha=0.4)
+        _ax.set_title(f"{_k}, r = {np.corrcoef(shapes[_k], rowvar=False)[0, 1]:.3f}")
+        _ax.set_xlim(-5, 5), _ax.set_ylim(-5, 5)
+    _fig.tight_layout()
+    _rows = "\n".join(f"| {a} | " + " | ".join(f"{l1[(a, b)]:.3f}" for b in _names) + " |" for a in _names)
+    mo.vstack([_fig, mo.md(
+        f"Root box {_lo} to {_hi} (unit depth {_unit}), $D$ = {_d}. `rp_l1_distance` between the selected histograms "
+        "(0 the same density, 2 no overlap):\n\n| | " + " | ".join(_names) + " |\n|---|" + "---|" * len(_names) + "\n" +
+        _rows + f"\n\nTwo samples of one Gaussian are {_noise:.3f} apart; every two different shapes at least "
+        f"{min(_apart):.3f}, though all five have the same correlation matrix. Gaussian and XOR-like, the pair whose MLP "
+        f"accuracies differ by 33 points, are {l1[('Gaussian', 'XOR-like')]:.3f} apart: half of it, "
+        f"{l1[('Gaussian', 'XOR-like')] / 2:.2f}, is the largest difference in probability the two give to any one set.")])
     return
 
 
