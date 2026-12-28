@@ -8,6 +8,7 @@
 #include <limits>
 #include <queue>
 #include <unordered_map>
+#include <utility>
 
 namespace rp {
 
@@ -75,6 +76,18 @@ public:
 		} else {
 			deep_.erase(l);
 		}
+	}
+	//! Leaf `child` becomes its `parent`, with the same count: a lone leaf moving up. Between two deep labels the map
+	//! node is re-keyed, not freed and allocated again (sparse trees at large D are mostly such steps).
+	void Move(const Label &child, const Label &parent, uint64_t count) {
+		if (child.hi != 0 && parent.hi != 0) {
+			auto node = deep_.extract(child);
+			node.key() = parent;
+			deep_.insert(std::move(node));
+			return;
+		}
+		Erase(child);
+		Set(parent, count);
 	}
 	size_t size() const {
 		return flat_.size() + deep_.size();
@@ -144,8 +157,8 @@ public:
 			const Label child = p.Child(left != nullptr ? 0 : 1);
 			const uint64_t count = left != nullptr ? *left : *right;
 			AddTerms(child, count, -1);
-			counts_.Erase(child);
-			Insert(p, count);
+			counts_.Move(child, p, count);
+			AddTerms(p, count, +1); // the order of the terms is the one before Move: the sums stay bit for bit
 			return;
 		}
 		uint64_t count = 0;

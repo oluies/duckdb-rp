@@ -277,7 +277,7 @@ bool SameHistogram(const rp::Histogram &a, const rp::Histogram &b) {
 	                             [](const Cell &p, const Cell &q) { return p.label == q.label && p.count == q.count; });
 	auto same_leaves =
 	    std::equal(a.leaves.begin(), a.leaves.end(), b.leaves.begin(), b.leaves.end(),
-		           [](const Leaf &p, const Leaf &q) { return p.label == q.label && p.count == q.count; });
+	               [](const Leaf &p, const Leaf &q) { return p.label == q.label && p.count == q.count; });
 	return same_cells && same_leaves && a.n == b.n && a.skipped == b.skipped && a.paving.SameGeometry(b.paving) &&
 	       a.params.priority == b.params.priority && a.params.threshold == b.params.threshold;
 }
@@ -574,8 +574,10 @@ void TestFlatMapErase() {
 
 //! The coarsening path by brute force: at every step every cherry is found again and the least one merged
 //! (priority, then its leftmost depth-D cell, then its label), and loglik and LOO-CV are summed afresh over the
-//! current leaves. It shares nothing with rp's Coarsener.
-std::vector<rp::PathStep> NaivePath(const rp::Histogram &h) {
+//! current leaves. It shares nothing with rp's Coarsener. `scale` gets each step's sum of |LOO-CV term|. Deep SPC
+//! trees have terms near 1e25 that cancel to O(1), and rp keeps LOO-CV as a running sum along the path, exact to about
+//! eps times the largest terms it has carried so far (test/ephyra/NOTES.md, p1:path_step): the tolerance follows that.
+std::vector<rp::PathStep> NaivePath(const rp::Histogram &h, std::vector<double> &scale) {
 	std::map<Label, uint64_t> leaves;
 	for (const auto &l : h.leaves) {
 		leaves[l.label] = l.count;
@@ -591,12 +593,15 @@ std::vector<rp::PathStep> NaivePath(const rp::Histogram &h) {
 		return false;
 	};
 	auto step = [&](int64_t i, Label merged) {
-		double loglik = 0, loocv = 0;
+		double loglik = 0, loocv = 0, size = 0;
 		for (const auto &kv : leaves) {
 			const double c = double(kv.second), v = h.paving.VolumeAt(kv.first.Depth());
 			loglik += c * (std::log(c) - std::log(n) - std::log(v));
-			loocv += (c / n) * (c / n) / v - 2 * (c / n) * ((c - 1) / (n - 1)) / v;
+			const double a = (c / n) * (c / n) / v, b = 2 * (c / n) * ((c - 1) / (n - 1)) / v;
+			loocv += a - b;
+			size += a + b;
 		}
+		scale.push_back(size);
 		return rp::PathStep {i, int64_t(leaves.size()), loglik, 0.0, loocv, merged};
 	};
 	std::vector<rp::PathStep> path {step(0, Label::Root())};
@@ -647,7 +652,8 @@ std::vector<rp::PathStep> NaivePath(const rp::Histogram &h) {
 
 void TestCoarsenAgainstNaive() {
 	// random histograms at D = 40 (every label fits 64 bits: the coarsener's flat table) and D = 100, where a pair of
-	// points 2^-80 apart forces leaves below depth 63 (its fallback map); SEB and SPC
+	// points 2^-80 apart forces leaves below depth 63 (its fallback map); SEB and SPC. SPC splits only while
+	// (1 - c/n) 2^-depth > threshold, so at D = 100 its threshold is 1e-25 (< 2^-64), to reach that depth too
 	std::mt19937_64 rng(29);
 	std::uniform_real_distribution<double> unit(0.0, 1.0);
 	int cases = 0, deep_cases = 0;
@@ -672,20 +678,24 @@ void TestCoarsenAgainstNaive() {
 							counts.Add(l);
 						}
 					}
-					auto h = rp::MakeHistogram(pav, P(priority, priority == Priority::SEB ? 1.0 : 1e-12),
-					                           counts.Sorted(), 0);
+					const double threshold = priority == Priority::SEB ? 1.0 : D == 100 ? 1e-25 : 1e-12;
+					auto h = rp::MakeHistogram(pav, P(priority, threshold), counts.Sorted(), 0);
 					bool deep = false;
 					for (const auto &leaf : h.leaves) {
 						deep = deep || leaf.label.hi != 0;
 					}
 					deep_cases += deep;
-					const auto ours = rp::CoarseningPath(h, 1.0), naive = NaivePath(h);
+					same = same && deep == (D == 100); // every D = 100 case, SEB and SPC, reaches the fallback map
+					std::vector<double> cv_scale;
+					const auto ours = rp::CoarseningPath(h, 1.0), naive = NaivePath(h, cv_scale);
 					same = same && ours.size() == naive.size();
+					double carried = 0; // the largest LOO-CV terms carried along the path so far
 					for (size_t i = 0; same && i < ours.size(); i++) {
+						carried = std::max(carried, cv_scale[i]);
 						const double scale = 1 + std::fabs(naive[i].loglik);
 						same = ours[i].merged == naive[i].merged && ours[i].n_leaves == naive[i].n_leaves &&
 						       std::fabs(ours[i].loglik - naive[i].loglik) < 1e-9 * scale &&
-						       std::fabs(ours[i].loocv - naive[i].loocv) < 1e-9 * (1 + std::fabs(naive[i].loocv));
+						       std::fabs(ours[i].loocv - naive[i].loocv) < 1e-9 * (1 + carried);
 					}
 					cases++;
 				}
@@ -693,7 +703,7 @@ void TestCoarsenAgainstNaive() {
 		}
 	}
 	CHECK(same);
-	CHECK(cases == 32 && deep_cases >= 8); // the D = 100 cases did reach labels deeper than 63
+	CHECK(cases == 32 && deep_cases == 16); // all sixteen D = 100 cases reached labels deeper than 63
 }
 
 void TestSortedOrder() {

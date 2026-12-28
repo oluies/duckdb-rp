@@ -38,6 +38,16 @@ Peak RSS went up on macOS: 1,389-1,404 to 1,418-1,444 MiB (d = 2), 1,936 to 1,97
 (empty)", large blocks already freed that the allocator keeps resident. Building without `Reserve` gave the same
 peak. Linux, where glibc returns blocks that large on free, was not measured.
 
+Deep labels: 400,000 uniform 10-D points at D = 100 with `threshold := 0`, so the tree goes past depth 63 and the
+path has 32,600,355 steps. A lone leaf whose label and parent's label are both deep is moved by re-keying its
+`std::unordered_map` node instead of freeing one node and allocating another. The path is byte for byte the same;
+three runs each, peak RSS about 283 MiB for `rp_select` before and after:
+
+| 400,000 points, D = 100 | before | after |
+|---|---|---|
+| `rp_coarsening_path` | 10.71-11.39 s | 9.02-9.38 s |
+| `rp_select` | 18.32-20.41 s | 15.43-15.70 s |
+
 ## 2026-12-23: ties between cherries go to the leftmost ([#42](https://github.com/oluies/duckdb-rp/pull/42))
 
 The coarsening queue compares a second key, the cherry's leftmost depth-D cell, when priorities tie (NOTES.md,
