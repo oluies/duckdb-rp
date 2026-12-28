@@ -73,6 +73,9 @@ const config: Config = {
           title: 'Sources',
           items: [
             {label: 'Paper (arXiv:2012.14847)', href: 'https://arxiv.org/abs/2012.14847'},
+            {label: 'Book (ScaSCatBiT)', href: 'https://vake.works/books/ScaSCatBiT/'},
+            {label: 'SparkDensityTree', href: 'https://git.vake.works/lamastex/SparkDensityTree'},
+            {label: 'ProveDog', href: 'https://git.vake.works/lamastex/provedog'},
             {label: 'SparksInTheDark', href: 'https://github.com/gallenaxel/SparksInTheDark'},
             {label: 'distributed-histogram-trees', href: 'https://gitlab.com/tilowiklund/distributed-histogram-trees'},
           ],

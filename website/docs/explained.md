@@ -18,7 +18,12 @@ RP_EXTENSION=$PWD/build/release/extension/rp/rp.duckdb_extension uvx marimo edit
 The sources are the paper, R. Sainudiin, W. Tucker and T. Wiklund,
 [*Scalable Multivariate Histograms*](https://arxiv.org/abs/2012.14847) (2020), and its Scala/Spark reference
 implementation, [distributed-histogram-trees](https://gitlab.com/tilowiklund/distributed-histogram-trees) with
-its maintained continuation [SparksInTheDark](https://github.com/gallenaxel/SparksInTheDark). Where the paper and
+its maintained continuation [SparksInTheDark](https://github.com/gallenaxel/SparksInTheDark). From
+SparkDensityTree v0.2.0 on, the reference is the book R. Sainudiin,
+[*ScaSCatBiT*](https://vake.works/books/ScaSCatBiT/), which combines and extends the paper; section 14 uses
+it through [SparkDensityTree](https://git.vake.works/lamastex/SparkDensityTree) (mirrored to
+[GitHub](https://github.com/lamastex/SparkDensityTree)) and the Lean proofs of
+[ProveDog](https://git.vake.works/lamastex/provedog) (mirrored to [GitHub](https://github.com/lamastex/provedog)). Where the paper and
 the code disagree, the choice made and its reason are in
 [NOTES.md](https://github.com/oluies/duckdb-rp/blob/main/NOTES.md). `make compare_reference` runs
 SparksInTheDark next to rp: the leaves, the coarsening paths and both scores agree exactly.

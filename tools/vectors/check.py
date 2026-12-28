@@ -1,5 +1,9 @@
 """rp against the shared test vectors of SparkDensityTree v0.2.0 and ProveDog (NOTES.md, Section 17).
 
+SparkDensityTree: https://git.vake.works/lamastex/SparkDensityTree, mirrored to https://github.com/lamastex/SparkDensityTree.
+ProveDog: https://git.vake.works/lamastex/provedog, mirrored to https://github.com/lamastex/provedog. Theory: the book
+ScaSCatBiT, https://vake.works/books/ScaSCatBiT/.
+
 The vectors (src/test/resources/l1mde/vectors in SparkDensityTree, written by ProveDog's vectorwriter) are the
 contract its Scala library, its Haskell reference and the Lean proofs must meet byte for byte. Four sets describe
 something rp computes:
