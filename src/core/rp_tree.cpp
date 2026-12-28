@@ -83,35 +83,40 @@ void FlatMap64::Reserve(size_t n) {
 }
 
 bool FlatMap64::Erase(uint64_t key) {
-	if (slots_.empty()) {
+	const size_t i = Slot(key);
+	if (i == kNoSlot) {
 		return false;
 	}
-	const size_t mask = slots_.size() - 1;
-	size_t i = Hash(key ^ salt_) & mask;
-	while (slots_[i].first != key) {
-		if (slots_[i].first == 0) {
-			return false;
-		}
-		i = (i + 1) & mask;
-	}
-	// i is now a hole. An entry j further along the run moves into it unless its home slot lies cyclically in (i, j]:
-	// then it is still reachable from its home without passing the hole.
-	for (size_t j = (i + 1) & mask; slots_[j].first != 0; j = (j + 1) & mask) {
-		const size_t home = Hash(slots_[j].first ^ salt_) & mask;
-		const bool stays = i <= j ? (i < home && home <= j) : (i < home || home <= j);
-		if (!stays) {
-			slots_[i] = slots_[j];
-			i = j;
-		}
-	}
-	slots_[i] = {0, 0};
+	ShiftBack(i);
 	size_--;
+	ShrinkIfSparse();
+	return true;
+}
+
+//! Whether `home` lies cyclically in (i, j].
+static bool InCyclicRange(size_t i, size_t home, size_t j) {
+	return i <= j ? (i < home && home <= j) : (i < home || home <= j);
+}
+
+void FlatMap64::ShiftBack(size_t hole) {
+	// An entry j further along the run moves into the hole unless its home slot lies cyclically in (hole, j]: then it
+	// is still reachable from its home without passing the hole.
+	const size_t mask = slots_.size() - 1;
+	for (size_t j = (hole + 1) & mask; slots_[j].first != 0; j = (j + 1) & mask) {
+		if (!InCyclicRange(hole, Hash(slots_[j].first ^ salt_) & mask, j)) {
+			slots_[hole] = slots_[j];
+			hole = j;
+		}
+	}
+	slots_[hole] = {0, 0};
+}
+
+void FlatMap64::ShrinkIfSparse() {
 	// shrink below 10% load, to 20%: a table that only loses entries (the coarsener's leaves) gives memory back as it
 	// goes; growth at 80% keeps the two apart, so alternating inserts and erasures cannot rehash on every call
 	if (slots_.size() > 16 && size_ * 10 < slots_.size()) {
 		Rehash(slots_.size() / 2);
 	}
-	return true;
 }
 
 CellCounts::CellCounts(int depth, uint64_t dense_from) : depth_(depth) {

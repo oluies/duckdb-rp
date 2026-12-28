@@ -521,14 +521,14 @@ void TestFlatMap() {
 void TestFlatMapErase() {
 	rp::FlatMap64 empty;
 	CHECK(empty.Find(5) == nullptr && !empty.Erase(5));
-	// against std::map. At most 12 keys keeps the table at 16 slots, so probe runs collide and wrap past the end
-	// often: where backward-shift deletion goes wrong if it is wrong.
+	// against std::map. At most 11 keys keeps the table at 16 slots (operator[] grows before it looks, at 12 present),
+	// so probe runs collide and wrap past the end often: where backward-shift deletion goes wrong if it is wrong.
 	std::mt19937_64 rng(23);
 	rp::FlatMap64 flat;
 	std::map<uint64_t, uint64_t> ref;
 	bool same = true;
 	for (uint64_t i = 1; i <= 100000; i++) {
-		const uint64_t key = 1 + rng() % 12;
+		const uint64_t key = 1 + rng() % 11;
 		const uint64_t op = rng() % 3;
 		if (op == 0) {
 			flat[key] = i;
@@ -574,10 +574,13 @@ void TestFlatMapErase() {
 
 //! The coarsening path by brute force: at every step every cherry is found again and the least one merged
 //! (priority, then its leftmost depth-D cell, then its label), and loglik and LOO-CV are summed afresh over the
-//! current leaves. It shares nothing with rp's Coarsener. `scale` gets each step's sum of |LOO-CV term|. Deep SPC
+//! current leaves. It shares nothing with rp's Coarsener. `scale` gets each step's sum of |LOO-CV term|, and `snaps`
+//! the leaves after every kSnapEvery-th step (0 included). Deep SPC
 //! trees have terms near 1e25 that cancel to O(1), and rp keeps LOO-CV as a running sum along the path, exact to about
 //! eps times the largest terms it has carried so far (test/ephyra/NOTES.md, p1:path_step): the tolerance follows that.
-std::vector<rp::PathStep> NaivePath(const rp::Histogram &h, std::vector<double> &scale) {
+constexpr size_t kSnapEvery = 50;
+std::vector<rp::PathStep> NaivePath(const rp::Histogram &h, std::vector<double> &scale,
+                                    std::vector<std::map<Label, uint64_t>> &snaps) {
 	std::map<Label, uint64_t> leaves;
 	for (const auto &l : h.leaves) {
 		leaves[l.label] = l.count;
@@ -602,6 +605,9 @@ std::vector<rp::PathStep> NaivePath(const rp::Histogram &h, std::vector<double> 
 			size += a + b;
 		}
 		scale.push_back(size);
+		if (size_t(i) % kSnapEvery == 0) {
+			snaps.push_back(leaves);
+		}
 		return rp::PathStep {i, int64_t(leaves.size()), loglik, 0.0, loocv, merged};
 	};
 	std::vector<rp::PathStep> path {step(0, Label::Root())};
@@ -652,8 +658,9 @@ std::vector<rp::PathStep> NaivePath(const rp::Histogram &h, std::vector<double> 
 
 void TestCoarsenAgainstNaive() {
 	// random histograms at D = 40 (every label fits 64 bits: the coarsener's flat table) and D = 100, where a pair of
-	// points 2^-80 apart forces leaves below depth 63 (its fallback map); SEB and SPC. SPC splits only while
-	// (1 - c/n) 2^-depth > threshold, so at D = 100 its threshold is 1e-25 (< 2^-64), to reach that depth too
+	// points that part only at depth about 80 forces leaves below depth 63 (its fallback map); SEB and SPC. SPC
+	// splits only while (1 - c/n) 2^-depth > threshold, so at D = 100 its threshold is 1e-25 (< 2^-64), to reach that
+	// depth too
 	std::mt19937_64 rng(29);
 	std::uniform_real_distribution<double> unit(0.0, 1.0);
 	int cases = 0, deep_cases = 0;
@@ -670,8 +677,9 @@ void TestCoarsenAgainstNaive() {
 						for (auto &v : x) {
 							v = unit(rng);
 						}
-						if (D == 100 && i < 2) { // two points that part only at depth about 80
-							x.assign(size_t(d), std::ldexp(1.0, -80 + i));
+						if (D == 100 && i < 2) {      // two points that part only at depth about 80: in 2-D the axes
+							x.assign(size_t(d), 0.3); // alternate, so x0 at 2^-40 and 2^-39 parts at depth 79
+							x[0] = std::ldexp(1.0, (d == 1 ? -80 : -40) + i);
 						}
 						Label l;
 						if (rp::CellOf(pav, x.data(), work.data(), &l)) {
@@ -687,7 +695,8 @@ void TestCoarsenAgainstNaive() {
 					deep_cases += deep;
 					same = same && deep == (D == 100); // every D = 100 case, SEB and SPC, reaches the fallback map
 					std::vector<double> cv_scale;
-					const auto ours = rp::CoarseningPath(h, 1.0), naive = NaivePath(h, cv_scale);
+					std::vector<std::map<Label, uint64_t>> snaps;
+					const auto ours = rp::CoarseningPath(h, 1.0), naive = NaivePath(h, cv_scale, snaps);
 					same = same && ours.size() == naive.size();
 					double carried = 0; // the largest LOO-CV terms carried along the path so far
 					for (size_t i = 0; same && i < ours.size(); i++) {
@@ -695,7 +704,15 @@ void TestCoarsenAgainstNaive() {
 						const double scale = 1 + std::fabs(naive[i].loglik);
 						same = ours[i].merged == naive[i].merged && ours[i].n_leaves == naive[i].n_leaves &&
 						       std::fabs(ours[i].loglik - naive[i].loglik) < 1e-9 * scale &&
-						       std::fabs(ours[i].loocv - naive[i].loocv) < 1e-9 * (1 + carried);
+						       std::fabs(ours[i].loocv - naive[i].loocv) < 1e-12 * (1 + carried);
+					}
+					// the leaves CoarsenTo hands back (rp_select's), deep ones included, against the brute force's
+					for (size_t s = 0; same && s < snaps.size(); s++) {
+						std::map<Label, uint64_t> got;
+						for (const auto &leaf : rp::CoarsenTo(h, ours, s * kSnapEvery).leaves) {
+							got[leaf.label] = leaf.count;
+						}
+						same = got == snaps[s];
 					}
 					cases++;
 				}

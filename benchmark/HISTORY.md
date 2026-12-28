@@ -39,9 +39,11 @@ Peak RSS went up on macOS: 1,389-1,404 to 1,418-1,444 MiB (d = 2), 1,936 to 1,97
 peak. Linux, where glibc returns blocks that large on free, was not measured.
 
 Deep labels: 400,000 uniform 10-D points at D = 100 with `threshold := 0`, so the tree goes past depth 63 and the
-path has 32,600,355 steps. A lone leaf whose label and parent's label are both deep is moved by re-keying its
-`std::unordered_map` node instead of freeing one node and allocating another. The path is byte for byte the same;
-three runs each, peak RSS about 283 MiB for `rp_select` before and after:
+path has 32,600,355 steps. "Before" is main. Main already moved a lone leaf up by re-keying its map node; the flat
+table keeps that for a leaf whose label and parent's label are both deeper than 63 (a first version that erased and
+inserted there was slower, 9.45-9.62 s for the path). The gain is the flat table taking the part of every climb at
+depth 63 or less. The path is byte for byte the same; three runs each, peak RSS about 283 MiB for `rp_select` before
+and after:
 
 | 400,000 points, D = 100 | before | after |
 |---|---|---|

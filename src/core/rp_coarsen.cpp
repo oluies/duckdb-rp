@@ -53,7 +53,8 @@ struct Candidate {
 };
 
 //! The current leaves: label -> count. Labels of depth <= 63 (hi == 0, every tree with D <= 63) go in an
-//! open-addressed FlatMap64, which costs a probe or two in one array per lookup; deeper ones in a std::unordered_map.
+//! open-addressed FlatMap64, whose lookups probe a few adjacent slots of one array (a miss, the common case here,
+//! reads more than a hit) and chase no node; deeper ones in a std::unordered_map.
 //! rp_select spent about half its time in the node-based std::unordered_map this replaces.
 class LeafCounts {
 public:
@@ -116,7 +117,11 @@ public:
 		std::vector<Label> parents;
 		parents.reserve(h.leaves.size());
 		starts_.reserve(h.leaves.size());
-		counts_.Reserve(h.leaves.size());   // merges only shrink it
+		// the flat table only: deeper leaves go in the map, and merges only shrink the count
+		const auto shallow = [](const Leaf &l) {
+			return l.label.hi == 0;
+		};
+		counts_.Reserve(size_t(std::count_if(h.leaves.begin(), h.leaves.end(), shallow)));
 		for (const auto &leaf : h.leaves) { // left to right, so the starts come sorted
 			Insert(leaf.label, leaf.count);
 			starts_.push_back(Start(leaf.label));
