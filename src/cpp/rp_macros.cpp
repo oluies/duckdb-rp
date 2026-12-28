@@ -17,7 +17,8 @@ namespace duckdb {
 // one-row side for every chunk of rows, all of it. At 10^7 points and 1.4 million leaves rp_density over a joined
 // histogram took 32.6-41.1 s with the cells and 10.7-13.9 s without (benchmark/HISTORY.md). Testing `h IS NULL`
 // reads the whole STRUCT and undoes the pruning, so a NULL h is seen as all fields NULL (rp_density_tree). A scalar
-// subquery for h is planned once, as a CTE, whose fields are joined in one by one.
+// subquery for h is planned once, as a CTE, whose fields are joined in one by one. A computed h (rp_select(h)) is
+// pasted nine times; DuckDB merges the copies only in a projection, not in WHERE or TRY (website/docs/functions.md).
 static const DefaultMacro RP_SCALAR_MACROS[] = {
     {DEFAULT_SCHEMA, "rp_density",
      "(h, x) AS rp_density_tree({'dim': h.dim, 'max_depth': h.max_depth, 'lo': h.lo, 'hi': h.hi, "

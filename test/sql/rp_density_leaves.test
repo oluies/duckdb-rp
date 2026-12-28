@@ -97,6 +97,21 @@ SELECT rp_density((SELECT h FROM h WHERE false), [0.5]) IS NULL;
 ----
 true
 
+# NULL histograms written by rp itself (rp_from_blob of a NULL row, rp_select of it, an aggregate group with no
+# non-NULL row) have every field NULL as well, so the macro sees them as NULL, not as a malformed histogram
+query II
+WITH b AS (SELECT 1 AS k, rp_to_blob(h) AS b FROM h UNION ALL SELECT 2, NULL)
+SELECT list(rp_density(rp_from_blob(b), [0.5]) ORDER BY k), list(rp_density(rp_select(rp_from_blob(b)), [0.5]) ORDER BY k)
+FROM b;
+----
+[0.5, NULL]	[1.0, NULL]
+
+query I
+SELECT list(d ORDER BY g) FROM (SELECT g, rp_density(rp_histogram(x, [0.0], [1.0], 3, threshold := 1), [0.5]) AS d
+FROM (VALUES (1, [0.6]), (2, NULL::DOUBLE[])) t(g, x) GROUP BY g);
+----
+[1.0, NULL]
+
 # the same densities from a scalar subquery and from a join, and from rp_density_tree given the whole STRUCT
 query I
 SELECT rp_density((SELECT h FROM h), [0.5]) = rp_density_tree((SELECT h FROM h), [0.5])

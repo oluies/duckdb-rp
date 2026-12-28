@@ -91,6 +91,12 @@ copies the histogram for every chunk of rows, so a histogram with millions of le
 `rp_select` it first when its leaves are many. The function underneath, `rp_density_tree(h, x)`, takes the whole
 STRUCT.
 
+Because it is a macro, `h` is pasted into it once per field. A column or a scalar subquery costs nothing extra (the
+subquery runs once), and in the select list DuckDB computes an expression such as `rp_select(h)` once. In a
+`WHERE` clause or inside `TRY(...)` it does not, and the expression runs nine times. Compute the histogram first,
+in a table, a CTE or a scalar subquery, or call `rp_density_tree(rp_select(h), x)`, which evaluates its argument
+once.
+
 ## rp_leaves
 
 `rp_leaves(h) -> TABLE(label, depth, count, volume, density)`: the leaves, left to right. `h` can be a scalar
