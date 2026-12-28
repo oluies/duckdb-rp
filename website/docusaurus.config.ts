@@ -10,7 +10,7 @@ import type * as Preset from '@docusaurus/preset-classic';
 
 const config: Config = {
   title: 'rp: regular paving histograms for DuckDB',
-  tagline: 'Adaptive multivariate histograms in SQL, after Sainudiin, Tucker & Wiklund.',
+  tagline: 'Adaptive multivariate histograms in SQL, after Sainudiin, Tucker & Wiklund and the book ScaSCatBiT.',
   favicon: 'img/favicon.svg',
 
   url: 'https://oluies.github.io',

@@ -99,7 +99,10 @@ def draw(cells: list[tuple[int, float]], out: str) -> None:
         zorder=3,
         family=["Menlo", "DejaVu Sans Mono"],
     )
-    ax.text(0.10, 0.12, f"{N // 1_000_000} million points, {len(cells):,} boxes", fontsize=20, color=MUTED, **font)
+    ax.text(0.10, 0.165, f"{N // 1_000_000} million points, {len(cells):,} boxes", fontsize=20, color=MUTED, **font)
+    # the references, kept in the dark left half: the estimator's paper, and the book SparkDensityTree v0.2.0 builds on
+    ax.text(0.10, 0.075, "After Sainudiin, Tucker & Wiklund, arXiv:2012.14847,\nand the book ScaSCatBiT (vake.works)",
+            fontsize=14, color=MUTED, linespacing=1.35, va="center", **font)
     fig.savefig(out, dpi=DPI, facecolor=PAPER)
 
 
