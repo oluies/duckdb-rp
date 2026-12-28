@@ -105,7 +105,7 @@ anomaly: release
 
 # Weight provenance (notebooks/weight_provenance.py): which layers of DialoGPT-small and DistilGPT2 come from which
 # GPT-2 layers, by hashes, correlation and rp's dependence. Downloads three models (about 1.25 GB, pinned revisions,
-# SHA-256 checked) into notebooks/data/models on first run. Not in CI.
+# SHA-256 checked) into notebooks/data/models on first run. Not in the tests; pages.yml publishes it (models cached).
 PROVENANCE_HTML ?= build/provenance/index.html
 .PHONY: provenance
 provenance: release

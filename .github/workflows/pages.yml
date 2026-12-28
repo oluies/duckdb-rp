@@ -5,6 +5,8 @@
 #                v2.0.0, the release DuckDB-WASM 1.33.1-dev114.0 is built from
 #   /notebook/   the marimo notebook (notebooks/rp_explained.py), run against the linux_amd64 build of the same run
 #   /anomaly/    the anomaly detection notebook (notebooks/anomaly_detection.py), the same way
+#   /provenance/ the weight provenance notebook (notebooks/weight_provenance.py), the same way; its three models
+#                (about 1.25 GB, pinned and SHA-256 checked by the notebook) come from the Actions cache
 # Runs after every distribution pipeline on main whose two builds it uses (wasm_eh for v2.0.0, linux_amd64 for v2.0.1)
 # passed, or by hand (the latest such run). Each artifact is uploaded only after its build's tests pass, so the two
 # artifacts are those builds' verdict. Any job that failed blocks the deploy; a job that was cancelled does not: macOS
@@ -150,6 +152,19 @@ jobs:
         env:
           RP_EXTENSION: ${{ github.workspace }}/linux/rp.duckdb_extension
         run: uvx marimo@0.25.2 export html --sandbox notebooks/anomaly_detection.py -o _site/anomaly/index.html
+      # The notebook checks each model.safetensors against its pinned SHA-256 and downloads only those that do not
+      # match, so a cache restored from an older key is safe: at worst it is fetched again and saved under the new key.
+      - name: Cache the weight provenance models
+        uses: actions/cache@v6.1.0
+        with:
+          path: notebooks/data/models
+          key: provenance-models-${{ hashFiles('notebooks/weight_provenance.py') }}
+          restore-keys: |
+            provenance-models-
+      - name: Run and export the weight provenance notebook
+        env:
+          RP_EXTENSION: ${{ github.workspace }}/linux/rp.duckdb_extension
+        run: uvx marimo@0.25.2 export html --sandbox notebooks/weight_provenance.py -o _site/provenance/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

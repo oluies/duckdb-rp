@@ -19,7 +19,7 @@ sidebar_position: 7
 | `make notebook` | runs the marimo notebook against the build and exports HTML |
 | `make anomaly` | runs the anomaly detection notebook against the build and exports HTML |
 | `make odds_data` | downloads the 14 ODDS datasets for the anomaly notebook's real-data section |
-| `make provenance` | weight provenance: which layers of DialoGPT-small and DistilGPT2 come from GPT-2, by hashes, correlation and rp's dependence (downloads 1.25 GB; manual) |
+| `make provenance` | weight provenance: which layers of DialoGPT-small and DistilGPT2 come from GPT-2, by hashes, correlation and rp's dependence (downloads 1.25 GB; the Pages workflow publishes it at [/provenance/](https://oluies.github.io/duckdb-rp/provenance/)) |
 
 Layers: `src/core` is the algorithm, C++17 without DuckDB headers. `src/functions` registers on DuckDB's stable
 C API. `src/cpp` holds the C++ entry point and the functions that need the C++ API (named parameters, aggregate
