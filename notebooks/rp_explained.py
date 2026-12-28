@@ -834,5 +834,116 @@ def _(con, math, mo, np, plt):
     return
 
 
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ## 15. Dependence beyond correlation
+
+    **The point:** correlation measures only *linear* dependence. Two columns can be completely dependent, one a
+    function of the other, and still have correlation 0. rp can measure dependence of any shape.
+
+    **How.** If $x$ and $y$ are independent, the density of the pairs is the product of the two marginal
+    densities. Shuffling the $y$ column breaks the pairing and gives a sample from exactly that product. So the
+    $L_1$ distance between rp's histogram of the pairs and rp's histogram of the shuffled pairs (section 12)
+    measures dependence: 0 for independent columns, up to 2. It is the idea behind HSIC, which Kornblith et al.
+    ([*Similarity of Neural Network Representations
+    Revisited*](https://proceedings.mlr.press/v97/kornblith19a/kornblith19a.pdf), ICML 2019) describe as the
+    maximum mean discrepancy between the joint distribution and the product of the marginals, and normalise into
+    centered kernel alignment (CKA), the measure the article of section 13 used on its networks:
+
+    $$
+    \mathrm{HSIC}(K, L) = \frac{\operatorname{tr}(KHLH)}{(n - 1)^2}, \qquad
+    \mathrm{CKA}(K, L) = \frac{\mathrm{HSIC}(K, L)}{\sqrt{\mathrm{HSIC}(K, K)\,\mathrm{HSIC}(L, L)}},
+    $$
+
+    with $K$, $L$ the $n \times n$ kernel matrices of the two columns and $H = I - \tfrac1n \mathbf{1}\mathbf{1}^T$.
+    With linear kernels and one column each, linear CKA is just $r^2$; with RBF kernels (bandwidth 0.4 of the median
+    distance, as in the paper's Table 2) it sees nonlinear dependence too, but needs $n \times n$ matrices, so here
+    it is computed on 1,500 of the 4,000 pairs.
+
+    **The noise floor.** A histogram of a finite sample is never exactly the density, so even independent columns
+    give an rp distance above 0: the *independent* row is the level to compare the others with.
+    """)
+    return
+
+
+@app.cell
+def _(con, math, mo, np, plt):
+    import correlation_blind_data as _cb
+
+    def _cka_rbf(x, y, frac=0.4, m=1500):
+        """Kornblith et al.'s RBF CKA, bandwidth frac x the median pairwise distance, on the first m pairs."""
+        _x, _y = x[:m, None], y[:m, None]
+
+        def _centred_gram(z):
+            _d2 = (z - z.T) ** 2
+            _s = frac * np.median(np.sqrt(_d2[np.triu_indices_from(_d2, 1)]))
+            _g = np.exp(-_d2 / (2 * _s * _s))
+            return _g - _g.mean(0) - _g.mean(1)[:, None] + _g.mean()  # H G H
+
+        _k, _l = _centred_gram(_x), _centred_gram(_y)
+        return float((_k * _l).sum() / math.sqrt((_k * _k).sum() * (_l * _l).sum()))
+
+    def _rp_dependence(x, y):
+        """L1 between rp's selected histogram of the pairs and of the pairs with y shuffled, on one root box."""
+        _shuffled = np.random.default_rng(0).permutation(y)
+        _lo, _hi, _unit = con.execute(
+            "SELECT b.lo, b.hi, b.unit_depth FROM (SELECT rp_root_box($1::DOUBLE[], $2::DOUBLE[]) AS b)",
+            [[float(x.min()), float(y.min())], [float(x.max()), float(y.max())]]).fetchone()
+        _d = _unit + math.ceil(math.log2(len(x))) + 4
+        for _t, _yy in (("dep_joint", y), ("dep_shuffled", _shuffled)):
+            con.execute("CREATE OR REPLACE TEMP TABLE dep_pts AS SELECT unnest($1::DOUBLE[]) AS a, "
+                        "unnest($2::DOUBLE[]) AS b", [x.tolist(), _yy.tolist()])
+            con.execute(f"CREATE OR REPLACE TABLE {_t} AS "
+                        f"SELECT rp_select(rp_histogram([a, b], {_lo}, {_hi}, {_d})) AS h FROM dep_pts")
+        return con.execute("SELECT rp_l1_distance((SELECT h FROM dep_joint), (SELECT h FROM dep_shuffled))").fetchone()[0]
+
+    _rng = np.random.default_rng(0)
+    _n = 4000
+    _cases = {}
+    _x = _rng.normal(size=_n)
+    _cases["independent"] = (_x, _rng.normal(size=_n))
+    _x = _rng.normal(size=_n)
+    _cases["linear, y = x + noise"] = (_x, _x + 0.5 * _rng.normal(size=_n))
+    _x = _rng.uniform(-2, 2, _n)
+    _cases["parabola, y = x² + noise"] = (_x, _x * _x + 0.3 * _rng.normal(size=_n))
+    _t = _rng.uniform(0, 2 * np.pi, _n)
+    _cases["circle"] = (np.cos(_t) + 0.05 * _rng.normal(size=_n), np.sin(_t) + 0.05 * _rng.normal(size=_n))
+    for _name, _fn in _cb.MAIN.items():  # section 13's datasets: x1 against x2, the training rows of data seed 0
+        _xx, _, _, _ = _cb.generate(_fn, 4000, 20000, 0)
+        _cases[f"article: {_name}"] = (_xx[:, 0], _xx[:, 1])
+
+    _m = {}
+    for _name, (_a, _b) in _cases.items():
+        _r = float(np.corrcoef(_a, _b)[0, 1])
+        _m[_name] = (_r, _r * _r, _cka_rbf(_a, _b), _rp_dependence(_a, _b))
+    _floor = _m["independent"][3]
+    assert _floor < 0.25, _floor
+    for _name in ("parabola, y = x² + noise", "circle"):  # dependent, uncorrelated: correlation misses, rp does not
+        assert abs(_m[_name][0]) < 0.05 and _m[_name][3] > 1.0, (_name, _m[_name])
+    _article = [v for k, v in _m.items() if k.startswith("article")]
+    assert all(abs(v[0] - 0.2) < 1e-12 for v in _article)  # one correlation for all five
+    assert max(v[3] for v in _article) > 5 * min(v[3] for v in _article), _article  # rp tells them apart
+
+    _fig, _axes = plt.subplots(1, 4, figsize=(15, 3.4))
+    for _ax, _name in zip(_axes, list(_cases)[:4], strict=True):
+        _ax.scatter(*np.array(_cases[_name])[:, :1500], s=1, alpha=0.4)
+        _ax.set_title(f"{_name}\nr = {_m[_name][0]:+.2f}, rp = {_m[_name][3]:.2f}", fontsize=9)
+    _fig.tight_layout()
+    _rows = "\n".join(f"| {k} | {v[0]:+.3f} | {v[1]:.3f} | {v[2]:.3f} | **{v[3]:.3f}** |" for k, v in _m.items())
+    mo.vstack([_fig, mo.md(
+        "| pairs $(x, y)$ | Pearson $r$ | linear CKA ($= r^2$) | RBF CKA | *rp:* $L_1$(pairs, shuffled pairs) |\n"
+        "|---|---|---|---|---|\n" + _rows +
+        f"\n\n**Reading it.** Against the noise floor of {_floor:.2f} (independent columns), the parabola and the "
+        f"circle are far above it, {_m['parabola, y = x² + noise'][3]:.2f} and {_m['circle'][3]:.2f}, while their "
+        f"correlation, and so linear CKA, is about 0: they are dependent in a way correlation cannot see. RBF CKA "
+        f"sees it too, more weakly. Section 13's five datasets all have $r$ = 0.200 between their two columns; rp "
+        f"puts their dependence anywhere from {min(v[3] for v in _article):.2f} to "
+        f"{max(v[3] for v in _article):.2f}. rp's measure needs no kernel matrices, so it runs in SQL on the "
+        f"whole sample, and it reads on the same scale as the rest of this notebook: half of it is the largest "
+        f"difference in probability between the pairs and independent columns.")])
+    return
+
+
 if __name__ == "__main__":
     app.run()
