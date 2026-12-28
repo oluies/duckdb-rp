@@ -291,3 +291,28 @@ each histogram's exact $L_1$ error against the true density:
 Arm A's error keeps falling as $n$ grows. Arm B stalls near 0.37. The fixed box can never pass 0.063, the mass of
 the density outside it, and arm A is below that at $n$ = 100,000. The notebook plots the three histograms against the
 density on a log scale, and the errors against $n$. NOTES.md, Section 18, has the design.
+
+## 15. Dependence beyond correlation
+
+Correlation measures only linear dependence: two columns can be completely dependent, one a function of the other,
+and still have correlation 0. If $x$ and $y$ are independent, the density of the pairs is the product of the two
+marginals, and shuffling the $y$ column gives a sample from exactly that product. So the $L_1$ distance between rp's
+histogram of the pairs and of the shuffled pairs measures dependence of any shape: 0 for independent columns, up to
+2. It is the idea behind HSIC, which Kornblith et al.
+([*Similarity of Neural Network Representations Revisited*](https://proceedings.mlr.press/v97/kornblith19a/kornblith19a.pdf),
+ICML 2019) normalise into centered kernel alignment (CKA):
+
+| pairs $(x, y)$, 4,000 each | Pearson $r$ | linear CKA ($= r^2$) | RBF CKA | *rp:* $L_1$(pairs, shuffled pairs) |
+|---|---|---|---|---|
+| independent | +0.001 | 0.000 | 0.003 | **0.181** |
+| linear, $y = x$ + noise | +0.895 | 0.802 | 0.405 | **0.973** |
+| parabola, $y = x^2$ + noise | −0.005 | 0.000 | 0.443 | **1.272** |
+| circle | −0.016 | 0.000 | 0.209 | **1.312** |
+| section 13's Gaussian | +0.200 | 0.040 | 0.011 | **0.271** |
+| section 13's XOR-like | +0.200 | 0.040 | 0.221 | **1.820** |
+
+A finite sample's histogram is never exactly the density, so independent columns read 0.18, not 0: that is the
+level to compare with. The parabola and the circle are far above it while their correlation is about 0. RBF CKA sees
+them too, more weakly, and needs $n \times n$ kernel matrices (here on 1,500 of the pairs); rp's measure runs in SQL
+on the whole sample. Section 13's five datasets all have $r$ = 0.200; rp puts their dependence anywhere from 0.25 to
+1.82.
