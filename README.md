@@ -262,7 +262,18 @@ and the functions that need the C++ API. NOTES.md, Section 10 gives the reason f
 
 ## References
 
-- R. Sainudiin, W. Tucker, T. Wiklund, *Scalable Multivariate Histograms*, arXiv:2012.14847 (2020).
+- R. Sainudiin, W. Tucker, T. Wiklund, *Scalable Multivariate Histograms*, arXiv:2012.14847 (2020): the
+  estimator rp implements.
+- R. Sainudiin, [*ScaSCatBiT: Scalable Sparse Catalan Binary Trees for Reliable, Statistical and Distributed
+  Computing*](https://vake.works/books/ScaSCatBiT/) (book): the reference for SparkDensityTree from v0.2.0 on. It
+  combines and extends the paper and the theses on it, proves each result, machine-checks the ones that carry a
+  certificate in Lean 4 with ProveDog, and simulates the ones marked so.
+- SparkDensityTree v0.2.0 ([git.vake.works/lamastex/SparkDensityTree](https://git.vake.works/lamastex/SparkDensityTree),
+  mirrored to [github.com/lamastex/SparkDensityTree](https://github.com/lamastex/SparkDensityTree), Apache-2.0):
+  `make compare_reference RP_REFERENCE=sdt` and `make vectors` check rp against its commit `81bd27c`.
+- ProveDog v0.1.0 ([git.vake.works/lamastex/provedog](https://git.vake.works/lamastex/provedog), mirrored to
+  [github.com/lamastex/provedog](https://github.com/lamastex/provedog), Apache-2.0): the Lean 4 library of those
+  proofs, whose `vectorwriter` writes the shared test vectors `make vectors` checks rp against.
 - [distributed-histogram-trees](https://gitlab.com/tilowiklund/distributed-histogram-trees) (Wiklund,
   Scala/Spark, Apache-2.0): the original reference implementation.
 - [SparksInTheDark](https://github.com/gallenaxel/SparksInTheDark) and

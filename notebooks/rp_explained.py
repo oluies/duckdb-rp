@@ -717,7 +717,9 @@ def _(mo):
 
     Every histogram so far had a box chosen by hand. For data with heavy tails there is no good choice: a small
     box drops the tail, and a box around all the data is so wide that a fixed depth leaves the centre in a few
-    large cells. SparkDensityTree v0.2.0 (NOTES.md, Section 18) builds the root box from the data's hull, with
+    large cells. [SparkDensityTree](https://git.vake.works/lamastex/SparkDensityTree) v0.2.0 (mirrored to
+    [GitHub](https://github.com/lamastex/SparkDensityTree); NOTES.md, Section 18), after the book
+    [*ScaSCatBiT*](https://vake.works/books/ScaSCatBiT/), builds the root box from the data's hull, with
     every side a power of two (`rp_root_box`), so every midpoint below it is an exact double, and counts the
     depth from the *unit scale*: $D = L + \lceil \log_2 n \rceil$, where $L$ is the depth at which every cell side
     is at most 1 (`unit_depth`). Its consistency guarantee holds for any density, heavy tails included.

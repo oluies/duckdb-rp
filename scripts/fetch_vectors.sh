@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SparkDensityTree: https://git.vake.works/lamastex/SparkDensityTree, mirrored to github.com/lamastex/SparkDensityTree
+# (downloaded from the mirror below); ProveDog: https://git.vake.works/lamastex/provedog, mirrored to GitHub.
 # Downloads the four shared test vector sets of SparkDensityTree v0.2.0 (Apache-2.0; written by ProveDog's
 # vectorwriter) that tools/vectors/check.py compares rp with. Pinned to the v0.2.0 commit; every file is checked
 # against its SHA-256 and deleted if it differs. Usage: scripts/fetch_vectors.sh [DIR] (default build/vectors).

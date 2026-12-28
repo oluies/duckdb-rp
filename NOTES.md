@@ -11,6 +11,16 @@ Sources read in full:
   missing from the PDF, though they are in the LaTeX source (`arxiv.org/e-print/2012.14847`,
   `SparkDensityTree.tex`, 2164 lines). Line numbers `tex:N` below refer to that file. Text inside
   `\comment{...}` is macro'd out of the PDF (`\newcommand{\comment}[1]{}`, tex:71) and is marked as such.
+- **The book**, from SparkDensityTree v0.2.0 on: R. Sainudiin, *ScaSCatBiT: Scalable Sparse Catalan Binary Trees
+  for Reliable, Statistical and Distributed Computing*, https://vake.works/books/ScaSCatBiT/. It combines and
+  extends the paper and the theses; SparkDensityTree v0.2.0 (Sections 15 to 18) cites its results by name
+  (Dfn-RootBoxR, Cor-CoarsenEvery, Lem-CellIndex, ...).
+- **SparkDensityTree** https://git.vake.works/lamastex/SparkDensityTree, mirrored to
+  https://github.com/lamastex/SparkDensityTree (Apache-2.0), and **ProveDog** https://git.vake.works/lamastex/provedog,
+  mirrored to https://github.com/lamastex/provedog (Apache-2.0), the Lean 4 proofs whose `vectorwriter` writes the
+  shared test vectors. Checked 2026-12-28: both hosts' heads are SparkDensityTree `81bd27c` (v0.2.0, the commit rp
+  pins) and ProveDog `87a3fbf`, one commit after v0.1.0 that adds only a Dockerfile and README text, so the
+  vectors v0.2.0 ships are still ProveDog's output.
 
 ## 1. Cell labelling scheme
 
@@ -461,7 +471,8 @@ The comparison is manual (it downloads Spark), not part of CI.
 
 ## 15. The 2026 fixes (SparkDensityTree v0.2.0) and this comparison
 
-SparkDensityTree v0.2.0 (https://github.com/lamastex/SparkDensityTree, Apache-2.0, `81bd27c`) is the code of
+SparkDensityTree v0.2.0 (https://git.vake.works/lamastex/SparkDensityTree, mirrored to
+https://github.com/lamastex/SparkDensityTree, Apache-2.0, `81bd27c`; its theory is the book ScaSCatBiT) is the code of
 Section 11 with nine fixes, listed in its `CHANGES-2026.md`. They were found by reading `c0a1837`, the commit
 `compare_reference` pins, so each applies to the code rp was compared against. `RP_REFERENCE=sdt make
 compare_reference` runs the comparison against v0.2.0 (checkout in `build/reference-sdt`).
@@ -668,7 +679,8 @@ permutation.
 ## 17. The shared test vectors of SparkDensityTree v0.2.0 (`make vectors`)
 
 SparkDensityTree v0.2.0 keeps JSON test vectors in `src/test/resources/l1mde/vectors` that its Scala library, its
-Haskell reference and the Lean library ProveDog (whose `vectorwriter` writes them) must match byte for byte. They
+Haskell reference and the Lean library ProveDog (https://git.vake.works/lamastex/provedog, mirrored to
+https://github.com/lamastex/provedog; its `vectorwriter` writes them) must match byte for byte. They
 use exact numbers: dyadics `m 2^k`, never floats. Of the twelve sets, four describe something rp computes;
 `scripts/fetch_vectors.sh` downloads those four at the v0.2.0 commit, SHA-256 checked, and
 `tools/vectors/check.py` runs rp on them (CI runs `make vectors` in the notebook job).

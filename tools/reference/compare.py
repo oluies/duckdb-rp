@@ -34,7 +34,8 @@ import duckdb
 ROOT = Path(__file__).resolve().parents[2]
 REFERENCES = {
     "sitd": ("https://github.com/gallenaxel/SparksInTheDark", "c0a1837379719b445de7d4bcde6f76e41123b8a6"),
-    "sdt": ("https://github.com/lamastex/SparkDensityTree", "81bd27c29dfb50b881a90455d45f4f023797f42e"),  # v0.2.0
+    # the GitHub mirror of https://git.vake.works/lamastex/SparkDensityTree; v0.2.0, the head of both on 2026-12-28
+    "sdt": ("https://github.com/lamastex/SparkDensityTree", "81bd27c29dfb50b881a90455d45f4f023797f42e"),
 }
 REFERENCE = os.environ.get("RP_REFERENCE", "sitd")
 if REFERENCE not in REFERENCES:
