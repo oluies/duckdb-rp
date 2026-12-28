@@ -14,6 +14,30 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-28: the coarsener's leaves in a flat table (this pull request)
+
+`rp_select` and `rp_coarsening_path` keep the current leaves in a label -> count table. It was a node-based
+`std::unordered_map`: sampled with macOS's `sample`, about half of `rp_select`'s time went to its `find` and
+`emplace`, and it was never sized up front. Labels of depth <= 63 now go in `FlatMap64`, the open-addressed table
+the aggregate already uses, given `Find`, a backward-shift `Erase` and `Reserve`; deeper labels keep a
+`std::unordered_map`. The full paths (every step's leaf count, log-likelihood, penalty and LOO-CV, written with 17
+digits) and both selected trees are byte for byte the same as before, on 2-D and 10-D uniform data at D = 40 and 60,
+a 2-D mixture with SPC, and a 1-D tree at D = 100 whose leaves reach depth 100. 10^7 points from a DuckDB file
+(the histogram built in the same query, about 0.5 to 0.8 s of each figure), three runs each:
+
+| 10^7 points | before | after |
+|---|---|---|
+| `rp_select`, d = 2, D = 40, `threshold := 10`, 1,436,486 leaves | 4.17-4.56 s | 2.66-2.96 s |
+| `rp_select`, d = 10, D = 60, `threshold := 10`, 1,437,797 leaves | 4.08-4.94 s | 2.51-2.52 s |
+| `rp_select`, 2-D mixture, SPC, `threshold := 1e-7`, 4,317,626 leaves | 17.67 s | 9.19 s |
+| `rp_coarsening_path`, the same mixture, 6,592,499 steps | 9.03-9.37 s | 5.11-5.20 s |
+
+Peak RSS went up on macOS: 1,389-1,404 to 1,418-1,444 MiB (d = 2), 1,936 to 1,978 MiB (d = 10) and 2,366 to
+2,846 MiB (the path). It is not live data: `vmmap --summary` at the peak shows the malloc heap smaller than before
+(158 MB of small blocks against 354 MB, 76,000 allocations against 2.3 million) and 978 MB of "Malloc Large
+(empty)", large blocks already freed that the allocator keeps resident. Building without `Reserve` gave the same
+peak. Linux, where glibc returns blocks that large on free, was not measured.
+
 ## 2026-12-23: ties between cherries go to the leftmost ([#42](https://github.com/oluies/duckdb-rp/pull/42))
 
 The coarsening queue compares a second key, the cherry's leftmost depth-D cell, when priorities tie (NOTES.md,

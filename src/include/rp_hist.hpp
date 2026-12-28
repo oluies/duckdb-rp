@@ -66,6 +66,26 @@ public:
 		}
 		return slots_[i].second;
 	}
+	//! The count of `key`, or nullptr if absent. Valid until the next insertion or erasure.
+	const uint64_t *Find(uint64_t key) const {
+		if (slots_.empty()) {
+			return nullptr;
+		}
+		const size_t mask = slots_.size() - 1;
+		for (size_t i = Hash(key ^ salt_) & mask;; i = (i + 1) & mask) {
+			if (slots_[i].first == key) {
+				return &slots_[i].second;
+			}
+			if (slots_[i].first == 0) {
+				return nullptr;
+			}
+		}
+	}
+	//! Removes `key`; false if it was absent. Backward-shift deletion: the entries after it in its probe run move up,
+	//! so the table needs no tombstones and Find stays exact. Below 10% load the table halves.
+	bool Erase(uint64_t key);
+	//! Room for n entries without growing.
+	void Reserve(size_t n);
 	template <class F>
 	void ForEach(F f) const {
 		for (const auto &s : slots_) {
@@ -92,6 +112,7 @@ private:
 		return size_t(x ^ (x >> 31u));
 	}
 	void Grow();
+	void Rehash(size_t slots); //!< slots: a power of two holding size_ at under 80% load
 
 	//! Each table hashes with its own salt. Merging walks one table slot by slot, in its hash order; with one hash
 	//! for all, those keys land on the target's existing clusters and probing grows quadratically (a merge of
