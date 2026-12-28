@@ -14,7 +14,7 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
-## 2026-12-28: the coarsener's leaves in a flat table (this pull request)
+## 2026-12-28: the coarsener's leaves in a flat table ([#62](https://github.com/oluies/duckdb-rp/pull/62))
 
 `rp_select` and `rp_coarsening_path` keep the current leaves in a label -> count table. It was a node-based
 `std::unordered_map`: sampled with macOS's `sample`, about half of `rp_select`'s time went to its `find` and
