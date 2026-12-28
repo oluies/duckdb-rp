@@ -14,7 +14,7 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
-## 2026-12-28: rp_density keeps the cells out of the join (this pull request)
+## 2026-12-28: rp_density keeps the cells out of the join ([#64](https://github.com/oluies/duckdb-rp/pull/64))
 
 `rp_density(h, x)` is usually given one histogram for all rows, by a join or a scalar subquery, and DuckDB's cross
 product reads its one-row side again for every chunk of rows: the whole STRUCT, cells included, although

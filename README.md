@@ -178,7 +178,7 @@ and after, and how to add an entry.
 
 | change | what it did | example |
 |---|---|---|
-| #PR | `rp_density` is a macro that keeps the cells out of the join bringing `h` to the rows | 10⁷ densities, 1.4·10⁶ leaves: 32.6-41.1 s to 10.7-13.9 s, 8.3 GB to 3.5 GB |
+| [#64](https://github.com/oluies/duckdb-rp/pull/64) | `rp_density` is a macro that keeps the cells out of the join bringing `h` to the rows | 10⁷ densities, 1.4·10⁶ leaves: 32.6-41.1 s to 10.7-13.9 s, 8.3 GB to 3.5 GB |
 | [#62](https://github.com/oluies/duckdb-rp/pull/62) | the coarsener's leaves in a flat open-addressed table | `rp_select`, 10⁷ points, 1.4·10⁶ leaves: 4.2-4.6 s to 2.7-3.0 s; a 4.3·10⁶-leaf SPC mixture 17.7 s to 9.2 s |
 | [#37](https://github.com/oluies/duckdb-rp/pull/37) | `keep_cells := false` (opt-in) leaves the cells out of the result | uniform 10D, D = 54, 10⁸ points: 12.5 GB to 8.4 GB, 7.4 s to 5.1 s |
 | [#30](https://github.com/oluies/duckdb-rp/pull/30) | merges the thread states of `rp_histogram` in parallel (depths 27 to 63) | uniform 10D, D = 54, 10⁸ points: 23.4 s to 9.0 s, ahead of `rp_histogram_stream` (17.2 s) |
