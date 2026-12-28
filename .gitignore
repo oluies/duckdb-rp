@@ -13,3 +13,4 @@ __marimo__/
 __pycache__/
 *.pyc
 notebooks/data/odds/
+notebooks/data/models/
