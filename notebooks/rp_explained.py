@@ -710,5 +710,129 @@ def _(Rectangle, con, mo, np, plt):
     return
 
 
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ## 14. Heavy tails: the root box and the depth (SparkDensityTree v0.2.0)
+
+    Every histogram so far had a box chosen by hand. For data with heavy tails there is no good choice: a small
+    box drops the tail, and a box around all the data is so wide that a fixed depth leaves the centre in a few
+    large cells. SparkDensityTree v0.2.0 (NOTES.md, Section 18) builds the root box from the data's hull, with
+    every side a power of two (`rp_root_box`), so every midpoint below it is an exact double, and counts the
+    depth from the *unit scale*: $D = L + \lceil \log_2 n \rceil$, where $L$ is the depth at which every cell side
+    is at most 1 (`unit_depth`). Its consistency guarantee holds for any density, heavy tails included.
+
+    Here: samples of the standard Cauchy density $f(x) = 1 / (\pi (1 + x^2))$, whose tails are so heavy it has no
+    mean, at $n$ = 1,000, 10,000 and 100,000, each fitted three ways with the count limit $\lceil \sqrt{n} \rceil$:
+
+    - a fixed box $[-10, 10)$ at $D = 20$, the hand-chosen kind;
+    - *arm B*: the hull box, depth $\lceil \log_2 n \rceil$ counted from the root;
+    - *arm A*: the hull box, depth $L + \lceil \log_2 n \rceil$, counted from the unit scale.
+
+    The error is the exact $L_1$ distance between the histogram and $f$ over the whole line, integrated leaf by
+    leaf from $f$'s distribution function, $\tfrac12 + \arctan(x) / \pi$. A histogram is 0 outside its box, so
+    the mass of $f$ there counts in full; for the fixed box that is $2(\tfrac12 - \arctan(10)/\pi) \approx 0.063$,
+    an error it can never go below. rp's density is of the points inside the box, so it is scaled by their share.
+    """)
+    return
+
+
+@app.cell
+def _(con, math, mo, np, plt):
+    def _cdf(x):
+        return 0.5 + math.atan(x) / math.pi
+
+    def _leaf_error(a, b, h):
+        """The exact integral of |h - f| over [a, b]: f is unimodal at 0, so split where f = h."""
+        _cuts = [a, b]
+        if 0 < h <= 1 / math.pi:
+            _r = math.sqrt(1 / (math.pi * h) - 1)
+            _cuts += [c for c in (-_r, _r) if a < c < b]
+        _cuts.sort()
+        _err = 0.0
+        for _u, _v in zip(_cuts, _cuts[1:]):
+            _mass, _box = _cdf(_v) - _cdf(_u), h * (_v - _u)
+            _mid = (_u + _v) / 2
+            _err += (_box - _mass) if h > 1 / (math.pi * (1 + _mid * _mid)) else (_mass - _box)
+        return _err
+
+    def _error(lo, hi, depth, cap, n):
+        """The histogram's L1 error against f, its leaf count, and its leaves as steps [(a, b, height)]."""
+        _h = f"(SELECT rp_histogram(x, [{lo}], [{hi}], {depth}, threshold := {cap}) FROM cauchy_pts)"
+        _n_in = con.execute(f"SELECT ({_h}).n").fetchone()[0]
+        _err, _covered, _steps = 0.0, 0.0, []
+        for _label, _d, _dens in con.execute(f"SELECT label, depth, density FROM rp_leaves({_h})").fetchall():
+            _lab, _a, _b = int(_label), lo, hi
+            for _k in range(_d):
+                _m = (_a + _b) / 2
+                _a, _b = (_m, _b) if (_lab >> (_d - 1 - _k)) & 1 else (_a, _m)
+            _err += _leaf_error(_a, _b, _dens * _n_in / n)
+            _covered += _cdf(_b) - _cdf(_a)
+            _steps.append((_a, _b, _dens * _n_in / n))
+        return _err + (1.0 - _covered), con.execute(f"SELECT len(({_h}).leaves)").fetchone()[0], sorted(_steps)
+
+    _rng = np.random.default_rng(0)
+    _floor = 2 * (0.5 - math.atan(10) / math.pi)
+    _rows, _arm_a, _arm_b, _fixed = [], [], [], []
+    for _n in (1_000, 10_000, 100_000):
+        _x = _rng.standard_cauchy(_n)
+        con.execute("CREATE OR REPLACE TEMP TABLE cauchy_pts AS SELECT [unnest($1::DOUBLE[])] AS x", [_x.tolist()])
+        _lo, _hi, _unit = con.execute("SELECT b.lo[1], b.hi[1], b.unit_depth FROM (SELECT rp_root_box([$1::DOUBLE], "
+                                      "[$2::DOUBLE]) AS b)", [float(_x.min()), float(_x.max())]).fetchone()
+        assert math.log2(_hi - _lo).is_integer()  # a power-of-two side: every midpoint below is a double
+        _dp, _cap = math.ceil(math.log2(_n)), math.ceil(math.sqrt(_n))
+        _f, _lf, _sf = _error(-10.0, 10.0, 20, _cap, _n)
+        _b, _lb, _sb = _error(_lo, _hi, _dp, _cap, _n)
+        _a, _la, _sa = _error(_lo, _hi, _unit + _dp, _cap, _n)
+        _steps = {"fixed box [-10, 10)": _sf, "arm B: depth from the root": _sb, "arm A: depth from the unit scale": _sa}
+        _fixed.append(_f); _arm_b.append(_b); _arm_a.append(_a)
+        _rows.append(f"| {_n:,} | [{_lo:g}, {_hi:g}), $L$ = {_unit} | {_f:.3f} ({_lf}) | {_b:.3f} ({_lb}, $D$ = {_dp}) "
+                     f"| **{_a:.3f}** ({_la}, $D$ = {_unit + _dp}) |")
+    assert _arm_a[0] > _arm_a[1] > _arm_a[2], _arm_a  # arm A keeps improving with n
+    assert _arm_a[-1] < _floor < min(_fixed), (_arm_a, _fixed)  # and passes the fixed box's floor
+    assert min(_arm_b) > 0.3, _arm_b  # depth from the root stalls
+    _ns = [1_000, 10_000, 100_000]
+    _colours = {"fixed box [-10, 10)": "tab:orange", "arm B: depth from the root": "tab:red",
+                "arm A: depth from the unit scale": "tab:green"}
+    _fig, (_left, _right) = plt.subplots(1, 2, figsize=(14, 4.2))
+    _grid = np.linspace(-40, 40, 4001)
+    _left.plot(_grid, 1 / (np.pi * (1 + _grid**2)), color="black", lw=2, label="Cauchy density (the truth)")
+    for _name, _st in _steps.items():  # the leaves at n = 100,000, as steps; 0 where there is no leaf
+        _xs, _ys = [], []
+        for _a0, _b0, _h0 in _st:
+            if _b0 < -40 or _a0 > 40:
+                continue
+            _xs += [max(_a0, -40), min(_b0, 40)]
+            _ys += [_h0, _h0]
+        if _name.startswith("fixed"):  # dashed and on top, dropping to the bottom at the box's ends: 0 beyond
+            _xs, _ys = [-10, *_xs, 10], [1e-4, *_ys, 1e-4]
+            _left.plot(_xs, _ys, color=_colours[_name], lw=1.6, ls="--", label=_name, zorder=5)
+        else:
+            _left.plot(_xs, _ys, color=_colours[_name], lw=1.2, label=_name)
+    for _side in (-1, 1):  # the tails the fixed box throws away
+        _left.axvspan(10 * _side, 40 * _side, color="tab:orange", alpha=0.07, lw=0)
+        _left.text(25 * _side, 2e-4, "fixed box: 0 here", ha="center", fontsize=8, color="tab:orange")
+    _left.set(yscale="log", ylim=(1e-4, 0.6), xlim=(-40, 40), xlabel="x", ylabel="density (log scale)",
+              title="n = 100,000: the three histograms against the truth")
+    _left.legend(fontsize=8, loc="upper right")
+    for _name, _errs in (("fixed box [-10, 10)", _fixed), ("arm B: depth from the root", _arm_b),
+                         ("arm A: depth from the unit scale", _arm_a)):
+        _right.plot(_ns, _errs, "o-", color=_colours[_name], label=_name)
+    _right.axhline(_floor, color="tab:orange", ls="--", lw=1, label=f"fixed box's floor, {_floor:.3f}")
+    _right.set(xscale="log", yscale="log", xlabel="n", ylabel="L1 error against the truth",
+               title="Error as n grows")
+    _right.legend(fontsize=8)
+    _fig.tight_layout()
+    mo.vstack([_fig, mo.md("| $n$ | hull box (`rp_root_box`) | fixed box $[-10, 10)$ | *arm B*: depth from the root "
+          "| *arm A*: depth from the unit scale |\n|---|---|---|---|---|\n" + "\n".join(_rows) +
+          f"\n\n$L_1$ error against the Cauchy density (leaves in brackets). **Reading it.** Arm A's error falls "
+          f"with every tenfold $n$, from {_arm_a[0]:.3f} to {_arm_a[-1]:.3f}. Arm B stalls near {_arm_b[-1]:.2f}: a "
+          f"box that grows with the tail, split to a depth fixed from the root, leaves the centre in a few cells. "
+          f"The fixed box improves but can never pass {_floor:.3f}, the tail mass outside it; arm A is already "
+          f"below that at $n$ = 100,000. The hull boxes' sides are powers of two (2^{math.log2(_hi - _lo):.0f} at "
+          f"the largest), so their midpoints are exact.")])
+    return
+
+
 if __name__ == "__main__":
     app.run()

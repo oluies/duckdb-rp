@@ -272,3 +272,22 @@ apart at every resolution:
 | D = 8, threshold 3 | 0.94 (dino, slant_down) | 1.45 | 1.92 (dots, wide_lines) |
 | D = 10, threshold 3 | 1.00 (dino, slant_up) | 1.59 | 1.97 (x_shape, dots) |
 | D = 12, threshold 2 | 1.14 (dino, slant_up) | 1.72 | 1.98 (dots, circle) |
+
+## 14. Heavy tails: the root box and the depth
+
+For data with heavy tails no hand-chosen box works: a small box drops the tail, and a box around all the data is so
+wide that a fixed depth leaves the centre in a few large cells. SparkDensityTree v0.2.0 builds the root box from the
+data's hull with power-of-two sides (`rp_root_box`), so every midpoint below it is an exact double, and counts the
+depth from the unit scale, $D = L + \lceil \log_2 n \rceil$ with $L$ = `unit_depth`. The notebook fits samples of
+the standard Cauchy density, which has no mean, three ways with the count limit $\lceil \sqrt n \rceil$, and gives
+each histogram's exact $L_1$ error against the true density:
+
+| $n$ | fixed box $[-10, 10)$, $D$ = 20 | *arm B*: hull box, depth from the root | *arm A*: hull box, depth from the unit scale |
+|---|---|---|---|
+| 1,000 | 0.210 | 0.680 | **0.191** |
+| 10,000 | 0.153 | 0.375 | **0.104** |
+| 100,000 | 0.115 | 0.366 | **0.062** |
+
+Arm A's error keeps falling as $n$ grows. Arm B stalls near 0.37. The fixed box can never pass 0.063, the mass of
+the density outside it, and arm A is below that at $n$ = 100,000. The notebook plots the three histograms against the
+density on a log scale, and the errors against $n$. NOTES.md, Section 18, has the design.
