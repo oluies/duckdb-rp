@@ -58,13 +58,64 @@ uint64_t FlatMap64::NextSalt() {
 }
 
 void FlatMap64::Grow() {
-	std::vector<std::pair<uint64_t, uint64_t>> old(slots_.empty() ? 16 : slots_.size() * 2);
+	Rehash(slots_.empty() ? 16 : slots_.size() * 2);
+}
+
+void FlatMap64::Rehash(size_t slots) {
+	std::vector<std::pair<uint64_t, uint64_t>> old(slots);
 	old.swap(slots_);
 	size_ = 0;
 	for (const auto &s : old) {
 		if (s.first) {
 			(*this)[s.first] = s.second;
 		}
+	}
+}
+
+void FlatMap64::Reserve(size_t n) {
+	size_t slots = std::max<size_t>(16, slots_.size());
+	while ((n + 1) * 5 > slots * 4) {
+		slots *= 2;
+	}
+	if (slots != slots_.size()) {
+		Rehash(slots);
+	}
+}
+
+bool FlatMap64::Erase(uint64_t key) {
+	const size_t i = Slot(key);
+	if (i == kNoSlot) {
+		return false;
+	}
+	ShiftBack(i);
+	size_--;
+	ShrinkIfSparse();
+	return true;
+}
+
+//! Whether `home` lies cyclically in (i, j].
+static bool InCyclicRange(size_t i, size_t home, size_t j) {
+	return i <= j ? (i < home && home <= j) : (i < home || home <= j);
+}
+
+void FlatMap64::ShiftBack(size_t hole) {
+	// An entry j further along the run moves into the hole unless its home slot lies cyclically in (hole, j]: then it
+	// is still reachable from its home without passing the hole.
+	const size_t mask = slots_.size() - 1;
+	for (size_t j = (hole + 1) & mask; slots_[j].first != 0; j = (j + 1) & mask) {
+		if (!InCyclicRange(hole, Hash(slots_[j].first ^ salt_) & mask, j)) {
+			slots_[hole] = slots_[j];
+			hole = j;
+		}
+	}
+	slots_[hole] = {0, 0};
+}
+
+void FlatMap64::ShrinkIfSparse() {
+	// shrink below 10% load, to 20%: a table that only loses entries (the coarsener's leaves) gives memory back as it
+	// goes; growth at 80% keeps the two apart, so alternating inserts and erasures cannot rehash on every call
+	if (slots_.size() > 16 && size_ * 10 < slots_.size()) {
+		Rehash(slots_.size() / 2);
 	}
 }
 

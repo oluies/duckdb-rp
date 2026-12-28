@@ -518,6 +518,211 @@ void TestFlatMap() {
 	CHECK(flat.size() == 0);
 }
 
+void TestFlatMapErase() {
+	rp::FlatMap64 empty;
+	CHECK(empty.Find(5) == nullptr && !empty.Erase(5));
+	// against std::map. At most 11 keys keeps the table at 16 slots (operator[] grows before it looks, at 12 present),
+	// so probe runs collide and wrap past the end often: where backward-shift deletion goes wrong if it is wrong.
+	std::mt19937_64 rng(23);
+	rp::FlatMap64 flat;
+	std::map<uint64_t, uint64_t> ref;
+	bool same = true;
+	for (uint64_t i = 1; i <= 100000; i++) {
+		const uint64_t key = 1 + rng() % 11;
+		const uint64_t op = rng() % 3;
+		if (op == 0) {
+			flat[key] = i;
+			ref[key] = i;
+		} else if (op == 1) {
+			same = same && flat.Erase(key) == (ref.erase(key) == 1);
+		} else {
+			const uint64_t *found = flat.Find(key);
+			auto it = ref.find(key);
+			same = same && (found == nullptr) == (it == ref.end()) && (found == nullptr || *found == it->second);
+		}
+		same = same && flat.size() == ref.size();
+	}
+	CHECK(same);
+	// many keys after Reserve: erase every other one; the rest are still found, the erased ones are not
+	rp::FlatMap64 big;
+	big.Reserve(50000);
+	for (uint64_t k = 1; k <= 50000; k++) {
+		big[k * 7919] = k;
+	}
+	bool erased = true, found = big.size() == 50000;
+	for (uint64_t k = 1; k <= 50000; k += 2) {
+		erased = erased && big.Erase(k * 7919);
+	}
+	for (uint64_t k = 1; k <= 50000; k++) {
+		const uint64_t *f = big.Find(k * 7919);
+		found = found && (k % 2 == 1 ? f == nullptr : f != nullptr && *f == k);
+	}
+	CHECK(erased && found && big.size() == 25000);
+	// erase all but a few, which shrinks the table many times: the survivors are still found
+	bool kept = true;
+	for (uint64_t k = 2; k <= 50000; k += 2) {
+		if (k % 1000 != 0) {
+			kept = kept && big.Erase(k * 7919);
+		}
+	}
+	for (uint64_t k = 1; k <= 50000; k++) {
+		const uint64_t *f = big.Find(k * 7919);
+		kept = kept && (k % 1000 == 0 ? f != nullptr && *f == k : f == nullptr);
+	}
+	CHECK(kept && big.size() == 50);
+}
+
+//! The coarsening path by brute force: at every step every cherry is found again and the least one merged
+//! (priority, then its leftmost depth-D cell, then its label), and loglik and LOO-CV are summed afresh over the
+//! current leaves. It shares nothing with rp's Coarsener. `scale` gets each step's sum of |LOO-CV term|, and `snaps`
+//! the leaves after every kSnapEvery-th step (0 included). Deep SPC
+//! trees have terms near 1e25 that cancel to O(1), and rp keeps LOO-CV as a running sum along the path, exact to about
+//! eps times the largest terms it has carried so far (test/ephyra/NOTES.md, p1:path_step): the tolerance follows that.
+constexpr size_t kSnapEvery = 50;
+std::vector<rp::PathStep> NaivePath(const rp::Histogram &h, std::vector<double> &scale,
+                                    std::vector<std::map<Label, uint64_t>> &snaps) {
+	std::map<Label, uint64_t> leaves;
+	for (const auto &l : h.leaves) {
+		leaves[l.label] = l.count;
+	}
+	const int D = h.paving.depth;
+	const double n = double(h.n);
+	auto has_leaf_below = [&leaves](const Label &c) { // c itself or a descendant is a leaf
+		for (const auto &kv : leaves) {
+			if (kv.first.Depth() >= c.Depth() && kv.first.Ancestor(kv.first.Depth() - c.Depth()) == c) {
+				return true;
+			}
+		}
+		return false;
+	};
+	auto step = [&](int64_t i, Label merged) {
+		double loglik = 0, loocv = 0, size = 0;
+		for (const auto &kv : leaves) {
+			const double c = double(kv.second), v = h.paving.VolumeAt(kv.first.Depth());
+			loglik += c * (std::log(c) - std::log(n) - std::log(v));
+			const double a = (c / n) * (c / n) / v, b = 2 * (c / n) * ((c - 1) / (n - 1)) / v;
+			loocv += a - b;
+			size += a + b;
+		}
+		scale.push_back(size);
+		if (size_t(i) % kSnapEvery == 0) {
+			snaps.push_back(leaves);
+		}
+		return rp::PathStep {i, int64_t(leaves.size()), loglik, 0.0, loocv, merged};
+	};
+	std::vector<rp::PathStep> path {step(0, Label::Root())};
+	for (int64_t i = 1;; i++) {
+		bool any = false;
+		double best_priority = 0;
+		Label best, best_start;
+		uint64_t best_count = 0;
+		for (const auto &kv : leaves) {
+			if (kv.first.Depth() == 0) {
+				continue;
+			}
+			const Label p = kv.first.Ancestor(1);
+			uint64_t count = 0;
+			bool cherry = leaves.count(p) == 0;
+			for (unsigned bit = 0; bit < 2 && cherry; bit++) {
+				auto it = leaves.find(p.Child(bit));
+				count += it != leaves.end() ? it->second : 0;
+				cherry = it != leaves.end() || !has_leaf_below(p.Child(bit));
+			}
+			if (!cherry) {
+				continue;
+			}
+			const double priority = h.params.priority == Priority::SEB
+			                            ? double(count)
+			                            : (1.0 - double(count) / n) * std::ldexp(1.0, -p.Depth());
+			const Label start = p.Shl(D - p.Depth());
+			const bool better =
+			    !any || priority < best_priority ||
+			    (priority == best_priority && (start < best_start || (start == best_start && p < best)));
+			if (better) {
+				any = true;
+				best_priority = priority;
+				best = p;
+				best_start = start;
+				best_count = count;
+			}
+		}
+		if (!any) {
+			return path;
+		}
+		leaves.erase(best.Child(0));
+		leaves.erase(best.Child(1));
+		leaves[best] = best_count;
+		path.push_back(step(i, best));
+	}
+}
+
+void TestCoarsenAgainstNaive() {
+	// random histograms at D = 40 (every label fits 64 bits: the coarsener's flat table) and D = 100, where a pair of
+	// points that part only at depth about 80 forces leaves below depth 63 (its fallback map); SEB and SPC. SPC
+	// splits only while (1 - c/n) 2^-depth > threshold, so at D = 100 its threshold is 1e-25 (< 2^-64), to reach that
+	// depth too
+	std::mt19937_64 rng(29);
+	std::uniform_real_distribution<double> unit(0.0, 1.0);
+	int cases = 0, deep_cases = 0;
+	bool same = true;
+	for (int D : {40, 100}) {
+		for (int d : {1, 2}) {
+			for (Priority priority : {Priority::SEB, Priority::SPC}) {
+				for (int rep = 0; rep < 4; rep++) {
+					std::vector<double> lo(size_t(d), 0.0), hi(size_t(d), 1.0);
+					Paving pav = Paving::Make(lo.data(), hi.data(), d, D);
+					rp::CellCounts counts;
+					std::vector<double> work(static_cast<size_t>(2 * d)), x(static_cast<size_t>(d));
+					for (int i = 0; i < 25 + rep * 10; i++) {
+						for (auto &v : x) {
+							v = unit(rng);
+						}
+						if (D == 100 && i < 2) {      // two points that part only at depth about 80: in 2-D the axes
+							x.assign(size_t(d), 0.3); // alternate, so x0 at 2^-40 and 2^-39 parts at depth 79
+							x[0] = std::ldexp(1.0, (d == 1 ? -80 : -40) + i);
+						}
+						Label l;
+						if (rp::CellOf(pav, x.data(), work.data(), &l)) {
+							counts.Add(l);
+						}
+					}
+					const double threshold = priority == Priority::SEB ? 1.0 : D == 100 ? 1e-25 : 1e-12;
+					auto h = rp::MakeHistogram(pav, P(priority, threshold), counts.Sorted(), 0);
+					bool deep = false;
+					for (const auto &leaf : h.leaves) {
+						deep = deep || leaf.label.hi != 0;
+					}
+					deep_cases += deep;
+					same = same && deep == (D == 100); // every D = 100 case, SEB and SPC, reaches the fallback map
+					std::vector<double> cv_scale;
+					std::vector<std::map<Label, uint64_t>> snaps;
+					const auto ours = rp::CoarseningPath(h, 1.0), naive = NaivePath(h, cv_scale, snaps);
+					same = same && ours.size() == naive.size();
+					double carried = 0; // the largest LOO-CV terms carried along the path so far
+					for (size_t i = 0; same && i < ours.size(); i++) {
+						carried = std::max(carried, cv_scale[i]);
+						const double scale = 1 + std::fabs(naive[i].loglik);
+						same = ours[i].merged == naive[i].merged && ours[i].n_leaves == naive[i].n_leaves &&
+						       std::fabs(ours[i].loglik - naive[i].loglik) < 1e-9 * scale &&
+						       std::fabs(ours[i].loocv - naive[i].loocv) < 1e-12 * (1 + carried);
+					}
+					// the leaves CoarsenTo hands back (rp_select's), deep ones included, against the brute force's
+					for (size_t s = 0; same && s < snaps.size(); s++) {
+						std::map<Label, uint64_t> got;
+						for (const auto &leaf : rp::CoarsenTo(h, ours, s * kSnapEvery).leaves) {
+							got[leaf.label] = leaf.count;
+						}
+						same = got == snaps[s];
+					}
+					cases++;
+				}
+			}
+		}
+	}
+	CHECK(same);
+	CHECK(cases == 32 && deep_cases == 16); // all sixteen D = 100 cases reached labels deeper than 63
+}
+
 void TestSortedOrder() {
 	// Sorted() is in label order for labels at depths 20, 60 and 63 (radix sort) and beyond 63 (std::sort)
 	std::mt19937_64 rng(19);
@@ -609,6 +814,8 @@ void RunHistTests() {
 	TestDenseCounts();
 	TestCountOverflow();
 	TestFlatMap();
+	TestFlatMapErase();
+	TestCoarsenAgainstNaive();
 	TestSortedOrder();
 	TestAbsorbParallel();
 }

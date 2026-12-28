@@ -8,6 +8,7 @@
 #include <limits>
 #include <queue>
 #include <unordered_map>
+#include <utility>
 
 namespace rp {
 
@@ -51,6 +52,60 @@ struct Candidate {
 	}
 };
 
+//! The current leaves: label -> count. Labels of depth <= 63 (hi == 0, every tree with D <= 63) go in an
+//! open-addressed FlatMap64, whose lookups probe a few adjacent slots of one array (a miss, the common case here,
+//! reads more than a hit) and chase no node; deeper ones in a std::unordered_map.
+//! rp_select spent about half its time in the node-based std::unordered_map this replaces.
+class LeafCounts {
+public:
+	void Reserve(size_t n) {
+		flat_.Reserve(n);
+	}
+	const uint64_t *Find(const Label &l) const {
+		if (l.hi == 0) {
+			return flat_.Find(l.lo);
+		}
+		auto it = deep_.find(l);
+		return it == deep_.end() ? nullptr : &it->second;
+	}
+	void Set(const Label &l, uint64_t count) {
+		(l.hi == 0 ? flat_[l.lo] : deep_[l]) = count;
+	}
+	void Erase(const Label &l) {
+		if (l.hi == 0) {
+			flat_.Erase(l.lo);
+		} else {
+			deep_.erase(l);
+		}
+	}
+	//! Leaf `child` becomes its `parent`, with the same count: a lone leaf moving up. Between two deep labels the map
+	//! node is re-keyed, not freed and allocated again (sparse trees at large D are mostly such steps).
+	void Move(const Label &child, const Label &parent, uint64_t count) {
+		if (child.hi != 0 && parent.hi != 0) {
+			auto node = deep_.extract(child);
+			node.key() = parent;
+			deep_.insert(std::move(node));
+			return;
+		}
+		Erase(child);
+		Set(parent, count);
+	}
+	size_t size() const {
+		return flat_.size() + deep_.size();
+	}
+	template <class F>
+	void ForEach(F f) const {
+		flat_.ForEach([&f](uint64_t key, uint64_t count) { f(Label {0, key}, count); });
+		for (const auto &kv : deep_) {
+			f(kv.first, kv.second);
+		}
+	}
+
+private:
+	FlatMap64 flat_;
+	std::unordered_map<Label, uint64_t, LabelHash> deep_;
+};
+
 //! The current leaves and the cherries by priority. A merge costs O(log leaves), so a long chain of lone-leaf
 //! merges (a sparse tree at large D has tens of steps per leaf) stays cheap.
 //!
@@ -62,6 +117,11 @@ public:
 		std::vector<Label> parents;
 		parents.reserve(h.leaves.size());
 		starts_.reserve(h.leaves.size());
+		// the flat table only: deeper leaves go in the map, and merges only shrink the count
+		const auto shallow = [](const Leaf &l) {
+			return l.label.hi == 0;
+		};
+		counts_.Reserve(size_t(std::count_if(h.leaves.begin(), h.leaves.end(), shallow)));
 		for (const auto &leaf : h.leaves) { // left to right, so the starts come sorted
 			Insert(leaf.label, leaf.count);
 			starts_.push_back(Start(leaf.label));
@@ -97,13 +157,13 @@ public:
 	}
 	//! Merges the given cherry: its leaf children become one leaf p.
 	void Merge(const Label &p) {
-		auto left = counts_.find(p.Child(0)), right = counts_.find(p.Child(1));
-		if ((left == counts_.end()) != (right == counts_.end())) { // a lone leaf moves up: reuse its node
-			auto node = counts_.extract(left != counts_.end() ? left : right);
-			AddTerms(node.key(), node.mapped(), -1);
-			node.key() = p;
-			AddTerms(p, node.mapped(), +1);
-			counts_.insert(std::move(node));
+		const uint64_t *left = counts_.Find(p.Child(0)), *right = counts_.Find(p.Child(1));
+		if ((left == nullptr) != (right == nullptr)) { // a lone leaf moves up
+			const Label child = p.Child(left != nullptr ? 0 : 1);
+			const uint64_t count = left != nullptr ? *left : *right;
+			AddTerms(child, count, -1);
+			counts_.Move(child, p, count);
+			AddTerms(p, count, +1); // the order of the terms is the one before Move: the sums stay bit for bit
 			return;
 		}
 		uint64_t count = 0;
@@ -115,9 +175,7 @@ public:
 	std::vector<Leaf> Leaves() const {
 		std::vector<Leaf> out;
 		out.reserve(counts_.size());
-		for (const auto &kv : counts_) {
-			out.push_back(Leaf {kv.first, kv.second});
-		}
+		counts_.ForEach([&out](const Label &l, uint64_t count) { out.push_back(Leaf {l, count}); });
 		std::sort(out.begin(), out.end(),
 		          [this](const Leaf &a, const Leaf &b) { return Start(a.label) < Start(b.label); });
 		return out;
@@ -128,18 +186,18 @@ private:
 		return l.Shl(h_.paving.depth - l.Depth());
 	}
 	void Insert(const Label &l, uint64_t count) {
-		counts_[l] = count;
+		counts_.Set(l, count);
 		AddTerms(l, count, +1);
 	}
 	//! Removes leaf l if it is one; returns its count (0 if it was not a leaf).
 	uint64_t Erase(const Label &l) {
-		auto it = counts_.find(l);
-		if (it == counts_.end()) {
+		const uint64_t *found = counts_.Find(l);
+		if (found == nullptr) {
 			return 0;
 		}
-		const uint64_t count = it->second;
+		const uint64_t count = *found;
 		AddTerms(l, count, -1);
-		counts_.erase(it);
+		counts_.Erase(l);
 		return count;
 	}
 	void AddTerms(const Label &l, uint64_t count, int sign) {
@@ -154,16 +212,15 @@ private:
 	}
 	//! Adds child c's count to its parent's; false if c has leaves below it (the parent is not a cherry yet).
 	bool ChildCount(const Label &c, uint64_t &count) const {
-		auto it = counts_.find(c);
-		if (it != counts_.end()) {
-			count += it->second;
+		if (const uint64_t *found = counts_.Find(c)) {
+			count += *found;
 			return true;
 		}
 		return !AnyLeafIn(c);
 	}
 	//! p is a cherry when each child is a leaf or has no leaf below it.
 	void PushIfCherry(const Label &p) {
-		if (p.IsZero() || counts_.count(p)) {
+		if (p.IsZero() || counts_.Find(p) != nullptr) {
 			return;
 		}
 		uint64_t count = 0;
@@ -188,7 +245,7 @@ private:
 
 	const Histogram &h_;
 	const double tau_;
-	std::unordered_map<Label, uint64_t, LabelHash> counts_;
+	LeafCounts counts_;
 	std::vector<Label> starts_; //!< leftmost depth-D descendants of the original leaves, sorted
 	std::priority_queue<Candidate, std::vector<Candidate>, std::greater<Candidate>> queue_;
 	Candidate next_ {0, Label {0, 0}, Label {0, 0}};
