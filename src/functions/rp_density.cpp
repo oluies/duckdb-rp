@@ -1,5 +1,8 @@
-// rp_density(h, x DOUBLE[]) -> DOUBLE, on DuckDB's stable C API. The density of the histogram's leaf holding x,
-// 0 in empty regions and outside the root box; NULL for a NULL h or x, a NULL or NaN coordinate.
+// rp_density_tree(h, x DOUBLE[]) -> DOUBLE, on DuckDB's stable C API. rp_density(h, x) is a macro over it
+// (src/cpp/rp_macros.cpp) that passes h field by field with its cells NULL, so the cells never cross the join.
+// The density of the histogram's leaf holding x, 0 in empty regions and outside the root box; NULL for a NULL h or
+// x, a NULL or NaN coordinate. Through the macro a NULL h arrives as a STRUCT whose fields are all NULL, so that is
+// read as NULL too (as is a non-NULL STRUCT of all-NULL fields).
 // A dimension mismatch is an error.
 //
 // The density depends on the root box, n and the leaves only, so rp_density reads and validates only those
@@ -69,6 +72,9 @@ void Init(duckdb_init_info info) {
 	duckdb_scalar_function_init_set_state(info, new LocalState(), [](void *p) { delete static_cast<LocalState *>(p); });
 }
 
+//! The histogram STRUCT's ten fields; cells is the ninth (rp_struct.hpp)
+constexpr idx_t kFields = 10, kCells = 8;
+
 struct Args {
 	duckdb_vector h, x;
 	duckdb_list_entry *x_entries;
@@ -81,8 +87,20 @@ struct Args {
 	      x_child(static_cast<double *>(duckdb_vector_get_data(duckdb_list_vector_get_child(x)))),
 	      x_child_validity(duckdb_vector_get_validity(duckdb_list_vector_get_child(x))) {
 	}
+	//! A NULL h, as itself or as the macro's STRUCT of its fields, all NULL (cells, always NULL there, aside).
+	bool HistogramNull(idx_t row) const {
+		if (rp_row_is_null(h, row)) {
+			return true;
+		}
+		for (idx_t f = 0; f < kFields; f++) {
+			if (f != kCells && !rp_row_is_null(duckdb_struct_vector_get_child(h, f), row)) {
+				return false;
+			}
+		}
+		return true;
+	}
 	bool AnyNull(idx_t row) const {
-		if (rp_row_is_null(h, row) || rp_row_is_null(x, row)) {
+		if (HistogramNull(row) || rp_row_is_null(x, row)) {
 			return true;
 		}
 		const auto e = x_entries[row];
@@ -137,7 +155,7 @@ void Density(duckdb_function_info info, duckdb_data_chunk input, duckdb_vector o
 
 bool rp_register_density(duckdb_connection con) {
 	duckdb_scalar_function f = duckdb_create_scalar_function();
-	duckdb_scalar_function_set_name(f, "rp_density");
+	duckdb_scalar_function_set_name(f, "rp_density_tree");
 	duckdb_logical_type h = rp_histogram_type();
 	duckdb_logical_type dbl = duckdb_create_logical_type(DUCKDB_TYPE_DOUBLE);
 	duckdb_logical_type list = duckdb_create_list_type(dbl);

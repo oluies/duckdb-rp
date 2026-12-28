@@ -85,6 +85,12 @@ memory, because the tree is built from all the cells.
 `rp_density(h, x DOUBLE[]) -> DOUBLE`: the histogram's density at `x`. It is 0 in empty regions and outside the
 box, and NULL for a NaN or NULL coordinate.
 
+`h` is usually one histogram for every row, joined in (`FROM points, (SELECT h FROM t)`) or a scalar subquery.
+`rp_density` is a macro that reads `h` field by field, so DuckDB leaves the cells out of that join; the join
+copies the histogram for every chunk of rows, so a histogram with millions of leaves still costs time per chunk:
+`rp_select` it first when its leaves are many. The function underneath, `rp_density_tree(h, x)`, takes the whole
+STRUCT.
+
 ## rp_leaves
 
 `rp_leaves(h) -> TABLE(label, depth, count, volume, density)`: the leaves, left to right. `h` can be a scalar

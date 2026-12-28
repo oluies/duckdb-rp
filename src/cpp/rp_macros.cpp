@@ -5,11 +5,25 @@
 // could take neither rp_leaves((SELECT h FROM t)) nor FROM t, rp_leaves(t.h). A table macro is inlined as a
 // subquery and takes both; the C API cannot register macros.
 #include "duckdb.hpp"
+#include "duckdb/catalog/default/default_functions.hpp"
 #include "duckdb/catalog/default/default_table_functions.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "rp_extension.hpp"
 
 namespace duckdb {
+
+// rp_density(h, x) reads h field by field, so DuckDB's projection pushdown keeps the cells (millions, never read
+// by rp_density) out of the cross product or scalar subquery that brings h to the rows: the join re-reads its
+// one-row side for every chunk of rows, all of it. At 10^7 points and 1.4 million leaves rp_density over a joined
+// histogram took 32.6-41.1 s with the cells and 10.7-13.9 s without (benchmark/HISTORY.md). Testing `h IS NULL`
+// reads the whole STRUCT and undoes the pruning, so a NULL h is seen as all fields NULL (rp_density_tree). A scalar
+// subquery for h is planned once, as a CTE, whose fields are joined in one by one.
+static const DefaultMacro RP_SCALAR_MACROS[] = {
+    {DEFAULT_SCHEMA, "rp_density",
+     "(h, x) AS rp_density_tree({'dim': h.dim, 'max_depth': h.max_depth, 'lo': h.lo, 'hi': h.hi, "
+     "'priority': h.priority, 'threshold': h.threshold, 'n': h.n, 'n_skipped': h.n_skipped, "
+     "'cells': NULL::STRUCT(label UHUGEINT, count BIGINT)[], 'leaves': h.leaves}, x)"},
+    {nullptr, nullptr, nullptr}};
 
 static const DefaultTableMacro RP_TABLE_MACROS[] = {
     {DEFAULT_SCHEMA,
@@ -30,6 +44,10 @@ static const DefaultTableMacro RP_TABLE_MACROS[] = {
     {nullptr, nullptr, {nullptr}, {{nullptr, nullptr}}, nullptr}};
 
 void RegisterMacros(ExtensionLoader &loader) {
+	for (idx_t i = 0; RP_SCALAR_MACROS[i].name; i++) {
+		auto info = DefaultFunctionGenerator::CreateInternalMacroInfo(RP_SCALAR_MACROS[i]);
+		loader.RegisterFunction(*info);
+	}
 	for (idx_t i = 0; RP_TABLE_MACROS[i].name; i++) {
 		auto info = DefaultTableFunctionGenerator::CreateTableMacroInfo(RP_TABLE_MACROS[i]);
 		loader.RegisterFunction(*info);
