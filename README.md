@@ -69,6 +69,11 @@ to 50 dimensions, with PCA first, and on 14 ODDS datasets (`make odds_data` down
 small rp histograms joins the comparison; its assertions check the main results (`make anomaly`, in CI without
 the ODDS datasets, and on the [docs site](https://oluies.github.io/duckdb-rp/anomaly-detection/)).
 
+`weight_provenance.py` finds which layers of an open-weights model come from another's: hashes for exact copies,
+correlation for linear ones, and rp's dependence between the two layers' weights for any copy that keeps their
+order. DialoGPT-small's twelve layers match GPT-2's one for one, and DistilGPT2's six come from GPT-2's layers 0, 2,
+4, 7, 9 and 11 (`make provenance`, manual: it downloads 1.25 GB of pinned, checksummed weights).
+
 `sparkdensitytree_examples.py` runs the [SparkDensityTree-examples](https://github.com/lamastex/SparkDensityTree-examples/tree/main/notebooks)
 notebooks on rp with their settings and puts the results they printed next to rp's (`make examples`, about 3
 minutes at 10⁷ points per example; `RP_EXAMPLES_N=1000000` runs a smaller version). Those notebooks choose the

@@ -54,6 +54,7 @@ help:
 	@echo "make notebook         - the marimo notebook against this build, exported to build/notebook/index.html"
 	@echo "make anomaly          - the anomaly detection notebook against this build, to build/anomaly/index.html"
 	@echo "make odds_data        - download the 14 ODDS datasets for the notebook's real-data section"
+	@echo "make provenance       - weight provenance: GPT-2's layers in DialoGPT-small and DistilGPT2 (downloads 1.25 GB; manual)"
 	@echo "make vectors          - against SparkDensityTree v0.2.0's shared test vectors (labels, root boxes, SEB trees)"
 	@echo "make compare_reference - against the SparksInTheDark reference (sbt, Spark, Java 17; manual);"
 	@echo "                         RP_REFERENCE=sdt against SparkDensityTree v0.2.0 (the 2026 fixes)"
@@ -101,6 +102,14 @@ ANOMALY_HTML ?= build/anomaly/index.html
 .PHONY: anomaly
 anomaly: release
 	RP_EXTENSION=$(PROJ_DIR)$(EXTENSION_BINARY) uvx marimo@0.25.2 export html --sandbox notebooks/anomaly_detection.py -o $(ANOMALY_HTML)
+
+# Weight provenance (notebooks/weight_provenance.py): which layers of DialoGPT-small and DistilGPT2 come from which
+# GPT-2 layers, by hashes, correlation and rp's dependence. Downloads three models (about 1.25 GB, pinned revisions,
+# SHA-256 checked) into notebooks/data/models on first run. Not in CI.
+PROVENANCE_HTML ?= build/provenance/index.html
+.PHONY: provenance
+provenance: release
+	RP_EXTENSION=$(PROJ_DIR)$(EXTENSION_BINARY) uvx marimo@0.25.2 export html --sandbox notebooks/weight_provenance.py -o $(PROVENANCE_HTML)
 
 # The 14 ODDS datasets for the notebook's real-data section (pinned, SHA-256 checked; without them it is skipped)
 .PHONY: odds_data
