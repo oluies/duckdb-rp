@@ -1,15 +1,19 @@
 // rp_density_scan(input TABLE, h, x := 'x') -> the input's columns and `density` (NOTES.md, Section 19).
 //
 // rp_density(h, x) gets h through a cross product that re-reads it for every chunk of rows. Here h is a table
-// function parameter, evaluated before bind (a constant or getvariable('h'); not a scalar subquery: DuckDB allows
-// one subquery per table function, and the input is it), read and indexed once; the rows stream through an in-out
-// table function, which the C API has no counterpart for. Densities are rp_density's.
+// function parameter, evaluated before bind: a query string returning h (run on an internal connection and read
+// from its result, the cells left in storage), or h itself (a constant or getvariable('h'); not a scalar subquery:
+// DuckDB allows one subquery per table function, and the input is it). It is read and indexed once; the rows stream
+// through an in-out table function, which the C API has no counterpart for. Densities are rp_density's.
 #include "duckdb.h"
 #include "duckdb.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/common/vector/list_vector.hpp"
 #include "duckdb/common/vector_operations/vector_operations.hpp"
+#include "duckdb/common/vector/struct_vector.hpp"
+#include "duckdb/function/function_set.hpp"
 #include "duckdb/function/table_function.hpp"
+#include "duckdb/main/connection.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "rp_extension.hpp"
 #include "rp_hist.hpp"
@@ -107,7 +111,58 @@ void ReadHistogram(const Value &hv, ScanBind &bind) {
 	}
 }
 
-unique_ptr<FunctionData> Bind(ClientContext &, TableFunctionBindInput &input, vector<LogicalType> &return_types,
+//! The histogram row of a query's result: NULL, or every field NULL (cells aside), counts as a NULL h.
+bool RowNull(Vector &v) {
+	if (FlatVector::IsNull(v, 0)) {
+		return true;
+	}
+	auto &fields = StructVector::GetEntries(v);
+	for (idx_t f = 0; f < fields.size(); f++) {
+		if (f != kCells && !FlatVector::IsNull(fields[f], 0)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+//! h from a query of one row and one column, run on an internal connection (committed tables only, as
+//! rp_histogram_stream). The query is wrapped to select the tree's fields, so projection pushdown leaves the cells
+//! in storage, and the histogram is read from the result vector: no DuckDB Value of its leaves is built.
+void ReadHistogramQuery(ClientContext &context, const string &query, ScanBind &bind) {
+	const string wrapped =
+	    "SELECT {'dim': h.dim, 'max_depth': h.max_depth, 'lo': h.lo, 'hi': h.hi, 'priority': h.priority, "
+	    "'threshold': h.threshold, 'n': h.n, 'n_skipped': h.n_skipped, "
+	    "'cells': NULL::STRUCT(label UHUGEINT, count BIGINT)[], 'leaves': h.leaves} FROM (" +
+	    query + ") rp_q(h)";
+	auto con = Connection::CreateInternal(*context.db);
+	auto result = con.Query(wrapped);
+	if (result->HasError()) {
+		throw InvalidInputException("rp_density_scan: the histogram query failed: %s", result->GetError());
+	}
+	auto chunk = result->Fetch();
+	const idx_t rows = chunk ? chunk->size() : 0;
+	if (rows > 1 || (rows == 1 && result->Fetch())) {
+		throw InvalidInputException("rp_density_scan: the histogram query must return one row");
+	}
+	if (rows == 0) {
+		return; // no histogram: NULL densities
+	}
+	auto &v = chunk->data[0];
+	v.Flatten();
+	if (RowNull(v)) {
+		return;
+	}
+	try {
+		auto h = std::make_shared<rp::Histogram>(rp_read_histogram_tree(reinterpret_cast<duckdb_vector>(&v), 0));
+		bind.index = std::make_shared<rp::LeafIndex>(*h);
+		bind.h = std::move(h);
+	} catch (const rp::Error &e) {
+		throw InvalidInputException("%s", e.what());
+	}
+}
+
+//! The rows' side of bind: the points column, and the output columns (the input's, then density).
+unique_ptr<ScanBind> BindRows(TableFunctionBindInput &input, vector<LogicalType> &return_types,
                               vector<Identifier> &names) {
 	auto bind = make_uniq<ScanBind>();
 	const string x_name = XName(input);
@@ -119,15 +174,28 @@ unique_ptr<FunctionData> Bind(ClientContext &, TableFunctionBindInput &input, ve
 		throw BinderException("rp_density_scan: column \"%s\" must be a list or array of numbers (DOUBLE[])", x_name);
 	}
 	bind->cast_x = x_type != LogicalType::LIST(LogicalType::DOUBLE);
-	const Value &hv = input.inputs.back(); // the histogram, evaluated before bind
-	if (!HistogramNull(hv)) {
-		ReadHistogram(hv, *bind);
-	}
 	return_types = input.input_table_types;
 	return_types.push_back(LogicalType::DOUBLE);
 	auto all = input.input_table_names;
 	all.emplace_back("density");
 	names = UniqueNames(all);
+	return bind;
+}
+
+//! h is a histogram value (a variable or a literal) or, as a string, a query returning it. DuckDB allows no
+//! overloads beside a TABLE parameter, so h is typed ANY and told apart here.
+unique_ptr<FunctionData> Bind(ClientContext &context, TableFunctionBindInput &input, vector<LogicalType> &return_types,
+                              vector<Identifier> &names) {
+	auto bind = BindRows(input, return_types, names);
+	const Value &hv = input.inputs.back(); // evaluated before bind
+	if (hv.type().id() == LogicalTypeId::VARCHAR) {
+		if (hv.IsNull()) {
+			throw BinderException("rp_density_scan: the histogram query must not be NULL");
+		}
+		ReadHistogramQuery(context, StringValue::Get(hv), *bind);
+	} else if (!HistogramNull(hv)) {
+		ReadHistogram(hv, *bind);
+	}
 	return std::move(bind);
 }
 
@@ -207,7 +275,7 @@ void RegisterDensityScan(ExtensionLoader &loader) {
 	TableFunction fun("rp_density_scan",
 	                  FunctionSignature()
 	                      .AddPositionalOnly("input", LogicalType::TABLE)
-	                      .AddPositionalOnly("h", HistogramLogicalType())
+	                      .AddPositionalOnly("h", LogicalType::ANY)
 	                      .AddKeywordOnly("x", LogicalType::VARCHAR, Value("x")),
 	                  nullptr, Bind);
 	fun.in_out_function = Run;

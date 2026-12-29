@@ -111,6 +111,52 @@ SELECT * FROM rp_density_scan((SELECT * FROM p), getvariable('hv'), x := NULL);
 ----
 x must not be NULL
 
+# h as a query string: run at bind on an internal connection, the histogram read from its result, not a Value
+query I
+SELECT bool_and(s.density = rp_density(h.h, s.x)) FROM rp_density_scan((SELECT * FROM p), 'SELECT h FROM h') s, h;
+----
+true
+
+query I
+SELECT list(density ORDER BY id) FROM rp_density_scan((SELECT id, x FROM p WHERE id < 3), 'SELECT h FROM h', x := 'x');
+----
+[4.0, 4.0, 0.0]
+
+# no row, a NULL row: NULL densities
+query I
+SELECT count(*) FILTER (WHERE density IS NULL) FROM rp_density_scan((SELECT * FROM p), 'SELECT h FROM h WHERE false');
+----
+10
+
+query I
+SELECT count(*) FILTER (WHERE density IS NULL) FROM rp_density_scan((SELECT * FROM p), 'SELECT NULL::STRUCT(dim INTEGER, max_depth INTEGER, lo DOUBLE[], hi DOUBLE[], priority VARCHAR, threshold DOUBLE, n BIGINT, n_skipped BIGINT, cells STRUCT(label UHUGEINT, count BIGINT)[], leaves STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[])');
+----
+10
+
+statement error
+SELECT * FROM rp_density_scan((SELECT * FROM p), 'SELECT h FROM h UNION ALL SELECT h FROM h');
+----
+must return one row
+
+statement error
+SELECT * FROM rp_density_scan((SELECT * FROM p), 'SELECT h FROM no_such_table');
+----
+the histogram query failed
+
+statement error
+SELECT * FROM rp_density_scan((SELECT * FROM p), NULL::VARCHAR);
+----
+must not be NULL
+
+# the query runs on its own connection: it sees committed tables, not the caller's temporary ones
+statement ok
+CREATE TEMP TABLE th AS SELECT h FROM h;
+
+statement error
+SELECT * FROM rp_density_scan((SELECT * FROM p), 'SELECT h FROM th');
+----
+the histogram query failed
+
 # errors: no such column, not DOUBLE[], the wrong dimension, a malformed histogram, a subquery for h
 statement error
 SELECT * FROM rp_density_scan((SELECT * FROM p), getvariable('hv'), x := 'nope');

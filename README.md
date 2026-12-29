@@ -25,7 +25,7 @@ rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL,             -- 
 rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ...,     -- the same, counted by GROUP BY (spills)
                     keep_cells := ...)
 rp_density(h, x DOUBLE[]) -> DOUBLE
-rp_density_scan((SELECT ... FROM points), getvariable('h'), x := 'x')       -- the rows and their density, h read once
+rp_density_scan((SELECT ... FROM points), 'SELECT h FROM hist', x := 'x')    -- the rows and their density, h read once
 rp_leaves(h) -> TABLE(label, depth, count, volume, density)
 rp_coarsening_path(h, tau := 1.0) -> TABLE(step, n_leaves, loglik, penalty, loocv_score)
 rp_select(h, method := 'loocv' | 'penalised', tau := 1.0) -> histogram STRUCT
@@ -179,7 +179,7 @@ and after, and how to add an entry.
 
 | change | what it did | example |
 |---|---|---|
-| [#68](https://github.com/oluies/duckdb-rp/pull/68) | `rp_density_scan`, a table function that reads the histogram once per query | 10⁷ densities, 1.4·10⁶ leaves, histogram without cells: 14.4-15.8 s (`rp_density`) to 3.6-4.2 s, 3.3 GB to 1.9 GB |
+| [#68](https://github.com/oluies/duckdb-rp/pull/68) | `rp_density_scan`, a table function that reads the histogram once per query | 10⁷ densities, 1.4·10⁶ leaves: 14.4-15.8 s (`rp_density`) to 3.6-4.2 s through a variable; with `h` from a query, 12.0-12.8 s to 0.54-1.03 s, 2.4 GB to 0.37 GB |
 | [#64](https://github.com/oluies/duckdb-rp/pull/64) | `rp_density` is a macro that keeps the cells out of the join bringing `h` to the rows | 10⁷ densities, 1.4·10⁶ leaves: 32.6-41.1 s to 10.7-13.9 s, 8.3 GB to 3.5 GB |
 | [#62](https://github.com/oluies/duckdb-rp/pull/62) | the coarsener's leaves in a flat open-addressed table | `rp_select`, 10⁷ points, 1.4·10⁶ leaves: 4.2-4.6 s to 2.7-3.0 s; a 4.3·10⁶-leaf SPC mixture 17.7 s to 9.2 s |
 | [#37](https://github.com/oluies/duckdb-rp/pull/37) | `keep_cells := false` (opt-in) leaves the cells out of the result | uniform 10D, D = 54, 10⁸ points: 12.5 GB to 8.4 GB, 7.4 s to 5.1 s |

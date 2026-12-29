@@ -850,3 +850,10 @@ histogram at bind. Keep `rp_density` (the macro) as the default either way.
   cast (`TreeOnly`), and the whole query takes about what `SET VARIABLE` does (6.3 s). So the docs say to build `h`
   with `keep_cells := false` or to set `struct_update(h, cells := NULL)` (4.5 s); `rp_select` keeps the cells.
 - Option 2 (a handle) is not needed for this; it would still save the variable's copy of the leaves.
+- **h as a query string** (`rp_density_scan(input, 'SELECT h FROM hist')`): bind runs the query on an internal
+  connection, wrapped to select the tree's fields (`{'dim': h.dim, ..., 'cells': NULL, 'leaves': h.leaves}`), so
+  projection pushdown leaves the cells in storage, and reads the histogram from the result vector: no Value of the
+  leaves. DuckDB allows no overloads beside a TABLE parameter, so `h` is typed ANY and bind tells a string from a
+  histogram. 10^7 rows, 1.4M leaves stored in a table: 0.54-1.03 s and 0.37 GB, against 1.7-2.0 s and 1.2 GB through
+  a variable (cells left out) and 12.0-12.8 s and 2.4 GB with `rp_density`. The query sees committed tables only and
+  must return one row; unlike rp_histogram_stream it is not driven task by task, so an interrupt waits for it.
