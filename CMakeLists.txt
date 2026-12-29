@@ -35,6 +35,7 @@ set(EXTENSION_SOURCES
     # C++ API: entry point
     src/cpp/rp_extension.cpp
     src/cpp/rp_histogram.cpp
+    src/cpp/rp_density_scan.cpp
     src/cpp/rp_l1.cpp
     src/cpp/rp_macros.cpp
     src/cpp/rp_select.cpp

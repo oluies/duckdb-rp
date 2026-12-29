@@ -25,6 +25,7 @@ static void LoadInternal(ExtensionLoader &loader) {
 	RegisterHistogram(loader);
 	RegisterSelect(loader);
 	RegisterDistance(loader);
+	RegisterDensityScan(loader);
 	RegisterStream(loader);
 	RegisterMacros(loader);
 }

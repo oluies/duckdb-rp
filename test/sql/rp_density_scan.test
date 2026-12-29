@@ -1,0 +1,103 @@
+# name: test/sql/rp_density_scan.test
+# description: rp_density_scan, rp_density for a table of points with the histogram read once
+# group: [sql]
+
+require rp
+
+# the histogram of rp_density_leaves.test: leaves [0, .125) density 4, [.25, .5) density 1, [.5, 1] density 0.5
+statement ok
+CREATE TABLE h AS SELECT rp_histogram([x], [0.0], [1.0], 3, threshold := 1) AS h
+FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x);
+
+statement ok
+CREATE TABLE p AS SELECT i AS id, 'p' || i AS name, [i / 10.0] AS x FROM range(10) r(i);
+
+statement ok
+SET VARIABLE hv = (SELECT h FROM h);
+
+# the input's columns, then density: rp_density's for every row
+query IIII
+SELECT * FROM rp_density_scan((SELECT * FROM p), getvariable('hv')) ORDER BY id LIMIT 3;
+----
+0	p0	[0.0]	4.0
+1	p1	[0.1]	4.0
+2	p2	[0.2]	0.0
+
+query I
+SELECT bool_and(s.density = rp_density(h.h, s.x))
+FROM rp_density_scan((SELECT * FROM p), getvariable('hv')) s, h;
+----
+true
+
+# a histogram literal works as well as a variable, and x may be any list of numbers ([0.3] is DECIMAL[]); the
+# stored density field is ignored: (2 / 2) / 0.5 = 2
+query I
+SELECT density FROM rp_density_scan((SELECT [0.3] AS x), {'dim': 1, 'max_depth': 1, 'lo': [0.0], 'hi': [1.0],
+    'priority': 'seb', 'threshold': 10.0, 'n': 2, 'n_skipped': 0, 'cells': NULL::STRUCT(label UHUGEINT, count BIGINT)[],
+    'leaves': [{'label': 2::UHUGEINT, 'depth': 1, 'count': 2, 'volume': 0.5, 'density': 4.0}]});
+----
+2.0
+
+# x := names the points' column (case-insensitive)
+query I
+SELECT list(density ORDER BY id) FROM rp_density_scan((SELECT id, x AS pt FROM p WHERE id < 3), getvariable('hv'), x := 'PT');
+----
+[4.0, 4.0, 0.0]
+
+# outside the root box 0; a NULL row, a NULL or NaN coordinate NULL; a NULL histogram NULL everywhere
+query II
+SELECT list(density ORDER BY k), count(*)
+FROM rp_density_scan((SELECT * FROM (VALUES (1, [1.5]), (2, NULL::DOUBLE[]), (3, [NULL::DOUBLE]), (4, ['nan'::DOUBLE]))
+                      t(k, x)), getvariable('hv'));
+----
+[0.0, NULL, NULL, NULL]	4
+
+query I
+SELECT count(*) FILTER (WHERE density IS NULL) FROM rp_density_scan((SELECT * FROM p), NULL);
+----
+10
+
+# no rows: no rows
+query I
+SELECT count(*) FROM rp_density_scan((SELECT * FROM p WHERE false), getvariable('hv'));
+----
+0
+
+# 2-D, 10^4 points, many chunks and threads: rp_density's densities
+statement ok
+CREATE TABLE q AS SELECT i, [(i * 7919 % 10007) / 10007.0, (i * 104729 % 10009) / 10009.0] AS x FROM range(10000) r(i);
+
+statement ok
+SET VARIABLE h2 = (SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 20, threshold := 5) FROM q);
+
+query I
+SELECT count(*) FROM rp_density_scan((SELECT * FROM q), getvariable('h2')) s
+WHERE s.density IS DISTINCT FROM rp_density(getvariable('h2'), s.x);
+----
+0
+
+# errors: no such column, not DOUBLE[], the wrong dimension, a malformed histogram, a subquery for h
+statement error
+SELECT * FROM rp_density_scan((SELECT * FROM p), getvariable('hv'), x := 'nope');
+----
+the input has no column "nope"
+
+statement error
+SELECT * FROM rp_density_scan((SELECT id, name AS x FROM p), getvariable('hv'));
+----
+must be a list of numbers
+
+statement error
+SELECT * FROM rp_density_scan((SELECT [0.5, 0.5] AS x), getvariable('hv'));
+----
+x has 2 coordinates, the histogram 1
+
+statement error
+SELECT * FROM rp_density_scan((SELECT [0.5] AS x), struct_update(getvariable('hv'), n := 5));
+----
+leaf counts do not sum to n
+
+statement error
+SELECT * FROM rp_density_scan((SELECT * FROM p), (SELECT h FROM h));
+----
+at most one subquery parameter

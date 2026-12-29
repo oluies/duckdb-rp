@@ -294,6 +294,7 @@ targets, the CRAP gate) and none of its numerics. Deviations are recorded here a
   | `rp_histogram` | **C++ API** (`src/cpp/rp_histogram.cpp`) | (1) `priority := 'seb'`, `threshold := NULL` are named parameters with defaults, which only `FunctionSignature::AddParameter` gives; the C API has no parameter names for aggregates. (2) An aggregate bind folds lo, hi, D, priority and threshold once (`GetNonNullConstant`) and rejects bad ones before the scan; C-API aggregates have no bind. (3) `ClientContext::IsInterrupted` during the tree build. (4) A destructive combine (`AggregateCombineType::ALLOW_DESTRUCTIVE`) takes over the source map instead of copying it. |
 
   | `rp_density` | C++ API scalar macro (`src/cpp/rp_macros.cpp`) over the C-API `rp_density_tree` (`src/functions/rp_density.cpp`) | The macro passes `h` field by field with its cells NULL, so projection pushdown keeps the cells out of the cross product that brings `h` to the rows (that join re-reads its one-row side for every chunk); a NULL `h` arrives as all fields NULL, since testing `h IS NULL` would read the whole STRUCT. `rp_density_tree`: scalar with per-thread init state (`duckdb_scalar_function_set_init`). It keeps the last parsed histogram and per chunk only compares the row's STRUCT with it (`rp_histogram_row_equals`), parsing again only when it changes. **No bind-time fold**: the C API's scalar bind copies the argument expression (`duckdb_scalar_function_bind_get_argument`), which fails for a scalar subquery ("Cannot copy BoundSubqueryExpression"), the usual way to pass a histogram. |
+  | `rp_density_scan` (table) | **C++ API**, in-out table function (`src/cpp/rp_density_scan.cpp`) | The C API has no in-out (LATERAL) table functions. The input rows arrive as a TABLE parameter and `h` as a value evaluated before bind (a variable or literal; a scalar subquery is refused, one subquery per table function), so the tree is read and indexed once per query, not once per chunk as through `rp_density`'s join (Section 19). |
   | `rp_leaf_list` | C API (`src/functions/rp_leaves.cpp`) | A validated histogram's leaves as a list, with depth, volume and density recomputed. |
   | `rp_leaves` (table) | **C++ API**, table macro (`src/cpp/rp_macros.cpp`) | `SELECT unnest(rp_leaf_list(h), recursive := true)`. DuckDB 2.0 rejects subqueries as table function arguments, and the C API has no in-out (LATERAL) table functions, so a C-API table function could take neither `rp_leaves((SELECT h FROM t))` nor `FROM t, rp_leaves(t.h)`. A table macro is inlined as a subquery and takes both. The C API cannot register macros (`DefaultTableFunctionGenerator::CreateTableMacroInfo` + `ExtensionLoader::RegisterFunction(CreateMacroInfo &)`). |
 
@@ -802,7 +803,7 @@ the box and the depth chosen by the user. Under C the estimate is the histogram'
 Verify against v0.2.0's `EBHarness` runs (`docs/EXAMPLES.md`, heavy-tailed and exploding truths, arms A, B, C), as
 the examples notebook does for the published choices.
 
-## 19. Passing one histogram to rp_density once per query (design, not built)
+## 19. Passing one histogram to rp_density once per query (option 1 built: `rp_density_scan`)
 
 `rp_density(h, x)` gets `h` through a cross product or a scalar subquery, and DuckDB's cross product reads its
 one-row side again for every chunk of rows (`CrossProductExecutor::NextValue` -> `ColumnDataCollection::Scan`,
@@ -835,3 +836,15 @@ to give `h` once:
 
 Recommended: prototype 1 and measure it against the 1.6 s floor before anything else; 2 only if 1 cannot take the
 histogram at bind. Keep `rp_density` (the macro) as the default either way.
+
+**Built (2026-12-29): option 1, `rp_density_scan(input TABLE, h, x := 'x')`** (`src/cpp/rp_density_scan.cpp`).
+- `h` cannot be a scalar subquery: "Table function can have at most one subquery parameter", and the input is
+  one. `getvariable('h')` and a literal work; both are evaluated before bind, where the tree is read
+  (`rp_read_histogram_tree`) and indexed once.
+- Rows stream through `in_out_function`, the input's columns referenced, `density` added. `x` may be any list of
+  numbers, cast to DOUBLE[] per chunk.
+- 10^7 points, 1.4M leaves, three runs interleaved on a loaded machine: 3.6-4.2 s and 1.9 GB with `keep_cells :=
+  false`, against `rp_density`'s 14.4-15.8 s and 3.3 GB.
+- With the cells the variable is the cost: `SET VARIABLE` alone took 7.6 s and 4.5 GB, the whole STRUCT made one
+  Value; the scan then took 7.8-9.9 s. So the docs say to build `h` without cells or `rp_select` it first.
+- Option 2 (a handle) is not needed for this; it would still save the variable's copy of the leaves.

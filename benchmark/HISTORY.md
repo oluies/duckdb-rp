@@ -14,6 +14,24 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-29: rp_density_scan reads the histogram once per query (this pull request)
+
+`rp_density` gets `h` through a cross product that copies its leaves for every chunk of rows; #64 kept the cells
+out, not the leaves. `rp_density_scan((SELECT x FROM points), getvariable('h'))` is an in-out table function: `h`
+is a parameter, evaluated before bind and read and indexed once, and the rows stream through. Same densities.
+10^7 2-D points from a DuckDB file, the histogram built in the same query, D = 40, `threshold := 10`, 1,436,486
+leaves; three runs each, interleaved, on a loaded machine (load average 16 to 60):
+
+| `sum` of the densities over 10^7 points | time | peak RSS |
+|---|---|---|
+| `rp_density(h, x)`, `h` joined in, with cells | 15.23-18.17 s | 3.2-3.5 GB |
+| `rp_density(h, x)`, `h` joined in, `keep_cells := false` | 14.38-15.81 s | 3.3 GB |
+| `rp_density_scan`, `h` from `SET VARIABLE`, with cells | 7.75-9.87 s | 4.6 GB |
+| `rp_density_scan`, `h` from `SET VARIABLE`, `keep_cells := false` | 3.62-4.22 s | 1.9 GB |
+
+With its cells the variable is the cost: `SET VARIABLE h = (...)` alone took 7.6 s and 4.5 GB, DuckDB holding the
+whole STRUCT as one value. Building the histogram alone takes about 1.6 s.
+
 ## 2026-12-28: rp_density keeps the cells out of the join ([#64](https://github.com/oluies/duckdb-rp/pull/64))
 
 `rp_density(h, x)` is usually given one histogram for all rows, by a join or a scalar subquery, and DuckDB's cross

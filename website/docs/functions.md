@@ -97,6 +97,24 @@ subquery runs once), and in the select list DuckDB computes an expression such a
 in a table, a CTE or a scalar subquery, or call `rp_density_tree(rp_select(h), x)`, which evaluates its argument
 once.
 
+## rp_density_scan
+
+`rp_density_scan(input TABLE, h, x := 'x') -> TABLE(the input's columns, density DOUBLE)`: `rp_density(h, x)`
+for every row of `input`, a subquery, with `h` read once for the whole query. `x` names the points' column, a
+list of numbers. `h` is evaluated before the query runs, so it is a variable or a constant, not a scalar subquery
+(DuckDB allows one subquery per table function, and `input` is it):
+
+```sql
+SET VARIABLE h = (SELECT rp_histogram(x, [0, 0], [1, 1], 40, keep_cells := false) FROM points);
+SELECT id, density FROM rp_density_scan((SELECT id, x FROM points), getvariable('h'));
+```
+
+Use it for many rows and a histogram of many leaves: `rp_density` gets `h` through a join that copies its leaves
+for every chunk of rows. At 10⁷ points and 1.4·10⁶ leaves it took 3.6 to 4.2 s against `rp_density`'s 14.4 to
+15.8 s. Build `h` with `keep_cells := false`, or `rp_select` it first: a variable holds the whole STRUCT, and with
+the cells `SET VARIABLE` alone took 7.6 s. The densities are `rp_density`'s, NULL for a NULL `h`, row or
+coordinate.
+
 ## rp_leaves
 
 `rp_leaves(h) -> TABLE(label, depth, count, volume, density)`: the leaves, left to right. `h` can be a scalar

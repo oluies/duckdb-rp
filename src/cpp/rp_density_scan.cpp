@@ -1,0 +1,160 @@
+// rp_density_scan(input TABLE, h, x := 'x') -> the input's columns and `density` (NOTES.md, Section 19).
+//
+// rp_density(h, x) gets h through a cross product that re-reads it for every chunk of rows. Here h is a table
+// function parameter, evaluated before bind (a constant or getvariable('h'); not a scalar subquery: DuckDB allows
+// one subquery per table function, and the input is it), read and indexed once; the rows stream through an in-out
+// table function, which the C API has no counterpart for. Densities are rp_density's.
+#include "duckdb.h"
+#include "duckdb.hpp"
+#include "duckdb/common/exception.hpp"
+#include "duckdb/common/vector/list_vector.hpp"
+#include "duckdb/common/vector_operations/vector_operations.hpp"
+#include "duckdb/function/table_function.hpp"
+#include "duckdb/main/extension/extension_loader.hpp"
+#include "rp_extension.hpp"
+#include "rp_hist.hpp"
+#include "rp_struct.hpp"
+
+#include <memory>
+
+namespace duckdb {
+
+LogicalType HistogramLogicalType();
+
+namespace {
+
+struct ScanBind : public TableFunctionData {
+	std::shared_ptr<const rp::Histogram> h; //!< null for a NULL h: every density NULL
+	std::shared_ptr<const rp::LeafIndex> index;
+	idx_t x_col = 0;
+	bool cast_x = false; //!< x is a list of another numeric type ([0.3] is DECIMAL[]): cast per chunk
+};
+
+idx_t FindColumn(const vector<Identifier> &names, const string &want) {
+	for (idx_t i = 0; i < names.size(); i++) {
+		if (StringUtil::CIEquals(names[i].GetIdentifierName(), want)) {
+			return i;
+		}
+	}
+	throw BinderException("rp_density_scan: the input has no column \"%s\" (x := names the points' column)", want);
+}
+
+//! Reads the histogram value once, only its tree (as rp_density), and indexes its leaves.
+void ReadHistogram(const Value &hv, ScanBind &bind) {
+	const auto type = HistogramLogicalType();
+	Vector vec(type, 1);
+	vec.SetValue(0, hv.DefaultCastAs(type));
+	try {
+		auto h = std::make_shared<rp::Histogram>(rp_read_histogram_tree(reinterpret_cast<duckdb_vector>(&vec), 0));
+		bind.index = std::make_shared<rp::LeafIndex>(*h);
+		bind.h = std::move(h);
+	} catch (const rp::Error &e) {
+		throw InvalidInputException("%s", e.what());
+	}
+}
+
+unique_ptr<FunctionData> Bind(ClientContext &, TableFunctionBindInput &input, vector<LogicalType> &return_types,
+                              vector<Identifier> &names) {
+	auto bind = make_uniq<ScanBind>();
+	auto it = input.named_parameters.find("x");
+	const string x_name = it == input.named_parameters.end() ? "x" : StringValue::Get(it->second);
+	bind->x_col = FindColumn(input.input_table_names, x_name);
+	const auto &x_type = input.input_table_types[bind->x_col];
+	if (x_type.id() != LogicalTypeId::LIST || !ListType::GetChildType(x_type).IsNumeric()) {
+		throw BinderException("rp_density_scan: column \"%s\" must be a list of numbers (DOUBLE[])", x_name);
+	}
+	bind->cast_x = x_type != LogicalType::LIST(LogicalType::DOUBLE);
+	const Value &hv = input.inputs.back(); // the histogram, evaluated before bind
+	if (!hv.IsNull()) {
+		ReadHistogram(hv, *bind);
+	}
+	return_types = input.input_table_types;
+	names = input.input_table_names;
+	return_types.push_back(LogicalType::DOUBLE);
+	names.emplace_back("density");
+	return std::move(bind);
+}
+
+//! The flat points column of one chunk.
+struct Points {
+	const Vector &xs;
+	const list_entry_t *entries;
+	const Vector &child;
+	const double *coords;
+
+	explicit Points(Vector &v)
+	    : xs((v.Flatten(), v)), entries(FlatVector::GetData<list_entry_t>(v)),
+	      child((ListVector::GetChildMutable(v).Flatten(), ListVector::GetChild(v))),
+	      coords(FlatVector::GetData<double>(child)) {
+	}
+	//! Row `row` is NULL, or one of its coordinates is.
+	bool AnyNull(idx_t row) const {
+		if (FlatVector::IsNull(xs, row)) {
+			return true;
+		}
+		const auto e = entries[row];
+		for (idx_t i = 0; i < e.length; i++) {
+			if (FlatVector::IsNull(child, e.offset + i)) {
+				return true;
+			}
+		}
+		return false;
+	}
+};
+
+//! The density at `row`, or false for NULL (a NULL row or coordinate, NaN). A dimension mismatch is an error.
+bool DensityRow(const ScanBind &bind, const Points &pts, idx_t row, double *work, double *out) {
+	if (pts.AnyNull(row)) {
+		return false;
+	}
+	const auto e = pts.entries[row];
+	if (e.length != idx_t(bind.h->paving.d)) {
+		throw InvalidInputException("rp_density_scan: x has %llu coordinates, the histogram %llu", e.length,
+		                            idx_t(bind.h->paving.d));
+	}
+	return rp::DensityAt(*bind.h, *bind.index, pts.coords + e.offset, work, out);
+}
+
+OperatorResultType Run(ExecutionContext &, TableFunctionInput &data, DataChunk &input, DataChunk &output) {
+	const auto &bind = data.bind_data->Cast<ScanBind>();
+	const idx_t n = input.size();
+	auto &out = output.data[input.ColumnCount()];
+	auto result = FlatVector::GetDataMutable<double>(out);
+	if (!bind.h) {
+		for (idx_t row = 0; row < n; row++) {
+			FlatVector::SetNull(out, row, true);
+		}
+	} else {
+		Vector cast(LogicalType::LIST(LogicalType::DOUBLE), n);
+		if (bind.cast_x) {
+			VectorOperations::DefaultCast(input.data[bind.x_col], cast, n);
+		}
+		const Points pts(bind.cast_x ? cast : input.data[bind.x_col]);
+		vector<double> work(2 * idx_t(bind.h->paving.d));
+		for (idx_t row = 0; row < n; row++) {
+			if (!DensityRow(bind, pts, row, work.data(), &result[row])) {
+				FlatVector::SetNull(out, row, true);
+			}
+		}
+	}
+	for (idx_t c = 0; c < input.ColumnCount(); c++) {
+		output.data[c].Reference(input.data[c]);
+	}
+	output.SetChildCardinality(n);
+	return OperatorResultType::NEED_MORE_INPUT;
+}
+
+} // namespace
+
+void RegisterDensityScan(ExtensionLoader &loader) {
+	TableFunction fun("rp_density_scan",
+	                  FunctionSignature()
+	                      .AddPositionalOnly("input", LogicalType::TABLE)
+	                      .AddPositionalOnly("h", HistogramLogicalType())
+	                      .AddKeywordOnly("x", LogicalType::VARCHAR, Value("x")),
+	                  nullptr, Bind);
+	fun.in_out_function = Run;
+	loader.RegisterFunction(fun);
+}
+
+} // namespace duckdb
