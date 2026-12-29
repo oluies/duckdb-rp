@@ -58,6 +58,16 @@ object PlaygroundTests extends TestSuite:
       assert(Sql.script(s).split(";\n").length == 5)
     }
 
+    test("scoring SQL: rp_density through a join, rp_density_scan with a variable") {
+      val s = Settings(Datasets.uniform, 1000, 20, "seb", 10, "loocv", 1.0)
+      assert(Scoring.rows(s, 5000).contains(s"FROM range(${Scoring.Offset}, ${Scoring.Offset + 5000}) r(i)"))
+      assert(Scoring.joined("hist") == "SELECT count(*) AS rows, sum(rp_density(h, x)) AS total FROM score, hist")
+      assert(Scoring.setVariable("shown") == "SET VARIABLE rp_h = (SELECT h FROM shown)")
+      assert(Scoring.scan.contains("rp_density_scan((SELECT id, x FROM score), getvariable('rp_h'))"))
+      val lines = Scoring.script(s, 5000, "hist").split("\n")
+      assert(lines.length == 6 && lines.count(_.startsWith("--")) == 2 && lines.filterNot(_.startsWith("--")).forall(_.endsWith(";")))
+    }
+
     test("chart geometry") {
       val ps = Seq(PathPoint(1, -1, 0), PathPoint(10, -2, 5), PathPoint(100, Double.NaN, 3))
       val loocv = Chart.polyline(ps, _.loocv, 400, 200).split(" ")

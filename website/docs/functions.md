@@ -97,6 +97,42 @@ subquery runs once), and in the select list DuckDB computes an expression such a
 in a table, a CTE or a scalar subquery, or call `rp_density_tree(rp_select(h), x)`, which evaluates its argument
 once.
 
+## rp_density_scan
+
+`rp_density_scan(input TABLE, h, x := 'x') -> TABLE(the input's columns, density DOUBLE)`: `rp_density(h, x)`
+for every row of `input`, a subquery, with `h` read once for the whole query. `x` names the points' column, a
+list of numbers. `h` is evaluated before the query runs, so it cannot be a scalar subquery (DuckDB allows one
+subquery per table function, and `input` is it). It is either a query, as a string, that returns the histogram,
+or the histogram itself, a variable or a constant:
+
+```sql
+CREATE TABLE hist AS SELECT rp_histogram(x, [0, 0], [1, 1], 40) AS h FROM points;
+SELECT id, density FROM rp_density_scan((SELECT id, x FROM points), 'SELECT h FROM hist');
+
+SET VARIABLE h = (SELECT rp_histogram(x, [0, 0], [1, 1], 40, keep_cells := false) FROM points);
+SELECT id, density FROM rp_density_scan((SELECT id, x FROM points), getvariable('h'));
+```
+
+The query is the faster form: it runs once, on a connection of its own, and the histogram is read from its result
+with the cells left in storage. It must return one row (none gives NULL densities), and it sees committed tables
+only, not the caller's temporary ones, as `rp_histogram_stream`'s query does. At 10⁷ points and 1.4·10⁶ leaves
+stored in a table it took 1.1 to 1.9 s, against 1.7 to 2.5 s through a variable and 12 to 13 s with `rp_density`.
+
+Use it for many rows and a histogram of many leaves: `rp_density` gets `h` through a join that copies its leaves
+for every chunk of rows. With a variable, keep the cells out of it: build `h` with `keep_cells := false`, or set
+`struct_update(h, cells := NULL)`. A variable holds the whole STRUCT, and with the cells `SET VARIABLE` alone took
+5.4 to 7.6 s; `rp_select` keeps the cells, so it shortens only the leaves. `x` may be a list or an array of numbers.
+The densities are `rp_density`'s, NULL for a NULL `h` (or one whose fields are all NULL), row or coordinate.
+
+A repeated output name gets `_1`, `_2` and so on, as a subquery's columns do. So when the input already has a
+`density` column, the new one is `density_1`; to compare two histograms, chain two scans:
+
+```sql
+SELECT id, density AS under_a, density_1 AS under_b
+FROM rp_density_scan((SELECT * FROM rp_density_scan((SELECT id, x FROM points), getvariable('a'))),
+                     getvariable('b'));
+```
+
 ## rp_leaves
 
 `rp_leaves(h) -> TABLE(label, depth, count, volume, density)`: the leaves, left to right. `h` can be a scalar

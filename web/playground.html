@@ -65,6 +65,8 @@
   pre { background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px;
         overflow-x: auto; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
   pre.empty { display: none; }
+  .refs { font-size: 14px; line-height: 1.5; padding-left: 20px; }
+  .refs li { margin-bottom: 6px; }
   footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
 </style>
 </head>
@@ -75,8 +77,25 @@
     of 2-D points, computed by the <a href="https://github.com/oluies/duckdb-rp">rp</a> DuckDB extension inside
     DuckDB-WASM in this browser: every point is labelled with its cell at depth D, the tree is split top-down
     while a cell's priority exceeds the threshold, and <code>rp_select</code> picks a state on the coarsening
-    path by leave-one-out cross-validation or penalised likelihood.</p>
+    path by leave-one-out cross-validation or penalised likelihood. The theory is in the book
+    <a href="https://vake.works/books/ScaSCatBiT/">ScaSCatBiT</a>.</p>
   <div id="app"></div>
+  <h2>References</h2>
+  <ul class="refs">
+    <li>R. Sainudiin, W. Tucker, T. Wiklund, <a href="https://arxiv.org/abs/2012.14847"><i>Scalable Multivariate
+      Histograms</i></a>, arXiv:2012.14847 (2020): the estimator rp implements.</li>
+    <li>R. Sainudiin, <a href="https://vake.works/books/ScaSCatBiT/"><i>ScaSCatBiT: Scalable Sparse Catalan Binary
+      Trees for Reliable, Statistical and Distributed Computing</i></a>: the book behind SparkDensityTree from
+      v0.2.0 on, with proofs, the certified ones machine-checked in Lean 4 with ProveDog.</li>
+    <li>SparkDensityTree v0.2.0, <a href="https://git.vake.works/lamastex/SparkDensityTree">git.vake.works/lamastex/SparkDensityTree</a>,
+      mirrored to <a href="https://github.com/lamastex/SparkDensityTree">github.com/lamastex/SparkDensityTree</a>
+      (Apache-2.0): the reference rp is checked against.</li>
+    <li>ProveDog v0.1.0, <a href="https://git.vake.works/lamastex/provedog">git.vake.works/lamastex/provedog</a>,
+      mirrored to <a href="https://github.com/lamastex/provedog">github.com/lamastex/provedog</a> (Apache-2.0):
+      the Lean 4 proofs whose shared test vectors rp passes.</li>
+    <li><a href="https://gitlab.com/tilowiklund/distributed-histogram-trees">distributed-histogram-trees</a>
+      (T. Wiklund, Scala/Spark, Apache-2.0): the original reference implementation.</li>
+  </ul>
   <footer>Everything runs locally; no data leaves the page. Built with Scala.js and Laminar. Source:
     <a href="https://github.com/oluies/duckdb-rp">github.com/oluies/duckdb-rp</a>.</footer>
 </main>

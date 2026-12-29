@@ -23,6 +23,7 @@
 #include "duckdb/main/connection.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "rp_extension.hpp"
+#include "rp_query.hpp"
 #include "rp_struct.hpp"
 
 namespace duckdb {
@@ -117,18 +118,6 @@ string CountQuery(const string &query) {
 	       ") AS q(x) WHERE x IS NOT NULL GROUP BY label ORDER BY label NULLS LAST";
 }
 
-//! Fails unless the user's query returns exactly one column.
-void CheckOneColumn(Connection &con, const string &query) {
-	auto shape = con.Prepare("SELECT * FROM (" + query + ") LIMIT 0");
-	if (shape->HasError()) {
-		throw InvalidInputException("rp_histogram_stream: %s", shape->GetError());
-	}
-	if (shape->ColumnCount() != 1) {
-		throw InvalidInputException("rp_histogram_stream: the query must return one column of points, not %llu",
-		                            shape->ColumnCount());
-	}
-}
-
 //! Adds one fetched chunk of (label, count) rows to the cells, NULL labels to `skipped`.
 void AddChunk(DataChunk &chunk, vector<rp::Cell> &cells, uint64_t &skipped) {
 	chunk.Flatten();
@@ -143,62 +132,10 @@ void AddChunk(DataChunk &chunk, vector<rp::Cell> &cells, uint64_t &skipped) {
 	}
 }
 
-//! An interrupted counting query (on 2.0.1+ the caller's interrupt and deadline also reach the query itself) is
-//! rethrown as it is; any other failure becomes an error naming the function.
-void ThrowIfFailed(QueryResult &result) {
-	if (!result.HasError()) {
-		return;
-	}
-	if (result.GetErrorType() == ExceptionType::INTERRUPT) {
-		result.ThrowError();
-	}
-	throw InvalidInputException("rp_histogram_stream: %s", result.GetError());
-}
-
-//! Overload priority for InternalConnection: the first viable overload wins.
-struct Preferred {};
-struct Fallback {
-	Fallback(Preferred) { // NOLINT(google-explicit-constructor): the conversion ranks the overloads
-	}
-};
-
-//! DuckDB 2.0.1+: an internal connection of the caller's, so its interrupts and deadline reach the query.
-template <class CONTEXT>
-auto InternalConnection(CONTEXT &context, Preferred) -> decltype(Connection::CreateInternal(context)) {
-	return Connection::CreateInternal(context);
-}
-
-//! DuckDB 2.0.0 has only CreateInternal(DatabaseInstance &): the query itself does not see the caller's interrupts;
-//! RunToEnd checks them between tasks.
-template <class CONTEXT>
-Connection InternalConnection(CONTEXT &context, Fallback) {
-	return Connection::CreateInternal(*context.db);
-}
-
-//! Runs a submitted query to its end one task at a time, checking the caller's interrupt and deadline (which
-//! throw InterruptException) between tasks; a blocking Execute would not return until the counting is done.
-void RunToEnd(ClientContext &context, Connection &con, QueryResult &result) {
-	result.Materialize();
-	auto state = QueryResultState::NOT_READY;
-	while (!IsTerminal(state = result.ExecuteTask())) {
-		try {
-			context.BlockingInterruptCheck();
-		} catch (...) {
-			// the tasks still running on other threads check only their own connection's interrupt
-			con.Interrupt();
-			throw;
-		}
-		if (state != QueryResultState::NOT_READY) {
-			// the remaining tasks run on other threads: a bounded wait, woken when a task completes
-			result.WaitForTask();
-		}
-	}
-}
-
 //! Runs the counting query on its own connection; the result arrives sorted by label.
 rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
 	auto con = InternalConnection(context, Preferred {});
-	CheckOneColumn(con, bind.query);
+	CheckOneColumn(con, bind.query, "rp_histogram_stream", "the query must return one column of points");
 	auto prepared = con.Prepare(CountQuery(bind.query));
 	if (prepared->HasError()) {
 		throw InvalidInputException("rp_histogram_stream: %s", prepared->GetError());
@@ -206,14 +143,14 @@ rp::Histogram Count(ClientContext &context, const StreamBind &bind) {
 	vector<Value> values {bind.lo, bind.hi, Value::INTEGER(bind.paving.depth)};
 	auto result = prepared->Submit(values);
 	RunToEnd(context, con, *result);
-	ThrowIfFailed(*result);
+	ThrowIfFailed(*result, "rp_histogram_stream");
 	vector<rp::Cell> cells;
 	uint64_t skipped = 0;
 	for (auto chunk = result->Fetch(); chunk && chunk->size() > 0; chunk = result->Fetch()) {
 		context.BlockingInterruptCheck();
 		AddChunk(*chunk, cells, skipped);
 	}
-	ThrowIfFailed(*result);
+	ThrowIfFailed(*result, "rp_histogram_stream");
 	// throws the caller's InterruptException (interrupt or deadline) through the core, which catches nothing
 	rp::Interrupted interrupted = [&context]() {
 		context.BlockingInterruptCheck();
