@@ -862,7 +862,7 @@ histogram at bind. Keep `rp_density` (the macro) as the default either way.
   init), and a prepared statement now reads the histogram as it is when it executes. The global state overrides
   `MaxThreads()`: its default, 1, would run the whole pipeline on one thread (7.5-10.4 s here).
 
-## 20. Minimum distance (MDE) selection in rp (design, not built)
+## 20. Minimum distance (MDE) selection in rp (algorithm 1 built)
 
 `rp_select` chooses a state on the coarsening path by LOO-CV or penalised likelihood. The paper's own method, and
 the one SparkDensityTree certifies, is the L1 minimum distance estimate: score candidate states against held-out
@@ -906,3 +906,15 @@ at `k = 1`).
 Not decided: whether algorithm 2 should replace 1 as `'mde'` once both exist (1 is what the published results
 used; 2 is what the book proves), and whether the validation histogram should instead be a second table of points
 (simpler to call, but rp would then count the cells itself).
+
+**Built (2026-12-29): algorithm 1, `rp_select(h, method := 'mde', validation := hv, k := 10)`.**
+- `src/core/rp_mde.cpp`: `LeavesAt` replays the path once for all of a round's candidates; the family of their
+  leaves gives the atoms (a node less its family children), each candidate's density on each atom (its leaf at or
+  above the node) and the validation share (a depth-D cell goes to its deepest family ancestor; the denominator is
+  `hv.n + hv.n_skipped`, so points outside the box count as in getMDE); `Deltas` is the notebook's
+  `scheffe_deltas`; `SelectMde` its `get_mde`, the first minimum (the coarsest on ties) kept.
+- Checks: `TestMde` compares the deltas with a brute force over every depth-D cell (D = 10) and the choice with
+  getMDE written out over it, on 8 mixtures; leaving out the children's volume fails it. The examples notebook
+  now also runs `rp_select(method := 'mde')` and asserts its leaves equal the Python's, in every example
+  (`RP_EXAMPLES_N=1000000 make examples`: passed). `test/sql/rp_select_mde.test`: the result, NULLs and errors.
+- Input checks: `k >= 4`, at least `k` leaves, validation points present, the same box and D, cells kept.

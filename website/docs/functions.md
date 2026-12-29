@@ -145,8 +145,25 @@ histogram (step 0) to the root. Each step merges the cherry of least priority. `
 
 ## rp_select
 
-`rp_select(h, method := 'loocv', tau := 1.0)`: the state on the path with the least `loocv_score`
-(`'loocv'`), or the greatest `loglik - penalty` (`'penalised'`). It keeps the cells, if `h` has them.
+`rp_select(h, method := 'loocv', tau := 1.0, validation := NULL, k := 10)`: the state on the path with the least
+`loocv_score` (`'loocv'`), the greatest `loglik - penalty` (`'penalised'`), or the minimum distance estimate
+(`'mde'`). It keeps the cells, if `h` has them.
+
+`'mde'` is the paper's own method, SparkDensityTree's `getMDE`: it scores `k` states spaced along the path against
+held-out validation points, over the Yatracos sets where two of them differ, keeps the best, and zooms in around
+it until the best and the next finer candidate are at most `k / 2` leaves apart. The validation points come as a
+histogram on `h`'s root box and depth D, with its cells (the default `keep_cells := true`; its threshold does not
+matter), and points outside the box count in the empirical measure's total:
+
+```sql
+CREATE TABLE train AS SELECT rp_histogram(x, [0, 0], [1, 1], 30, threshold := 5) AS h FROM points WHERE id % 4 <> 0;
+CREATE TABLE val AS SELECT rp_histogram(x, [0, 0], [1, 1], 30) AS h FROM points WHERE id % 4 = 0;
+SELECT rp_select(t.h, method := 'mde', validation := v.h) AS h FROM train t, val v;
+```
+
+`k` must be at least 4 (getMDE does not end for `k <= 3`, CHANGES-2026 of SparkDensityTree) and at most the
+number of leaves of `h`. It picks the same states as the examples notebook's Python port of `getMDE`, which
+reproduces the published results.
 
 ## rp_l1_distance, rp_l1_parts
 

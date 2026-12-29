@@ -113,9 +113,9 @@ SELECT rp_from_blob(rp_to_blob(rp_select(h))) = rp_select(h) FROM big;
 true
 
 statement error
-SELECT rp_select(h, method := 'mde') FROM h;
+SELECT rp_select(h, method := 'aic') FROM h;
 ----
-method must be 'loocv' or 'penalised'
+method must be 'loocv', 'penalised' or 'mde'
 
 statement error
 SELECT * FROM rp_coarsening_path((SELECT h FROM h), tau := 0);

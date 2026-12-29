@@ -1,5 +1,6 @@
 // The coarsening path and model selection (rp_coarsen.hpp).
 #include "rp_coarsen.hpp"
+#include "rp_mde.hpp"
 #include "rp_sum.hpp"
 
 #include <algorithm>
@@ -293,7 +294,7 @@ SelectMethod ParseSelectMethod(const std::string &name) {
 	if (lower == "penalised" || lower == "penalized" || lower == "pl") {
 		return SelectMethod::PENALISED;
 	}
-	throw Error("rp: method must be 'loocv' or 'penalised', not '" + name + "'");
+	throw Error("rp: method must be 'loocv', 'penalised' or 'mde', not '" + name + "'");
 }
 
 size_t SelectStep(const std::vector<PathStep> &path, SelectMethod method) {
@@ -335,6 +336,25 @@ Histogram SelectHistogram(const Histogram &h, SelectMethod method, double tau, c
 		replay.MergeNext();
 	}
 	out.leaves = replay.Leaves();
+	return out;
+}
+
+std::vector<std::vector<Leaf>> LeavesAt(const Histogram &h, const std::vector<PathStep> &path,
+                                        const std::vector<size_t> &steps) {
+	std::vector<size_t> order(steps.size());
+	for (size_t i = 0; i < order.size(); i++) {
+		order[i] = i;
+	}
+	std::sort(order.begin(), order.end(), [&steps](size_t a, size_t b) { return steps[a] < steps[b]; });
+	std::vector<std::vector<Leaf>> out(steps.size());
+	Coarsener c(h, 1.0);
+	size_t done = 0; // merges replayed so far
+	for (size_t i : order) {
+		for (; done < steps[i] && done + 1 < path.size(); done++) {
+			c.Merge(path[done + 1].merged);
+		}
+		out[i] = c.Leaves();
+	}
 	return out;
 }
 

@@ -1,0 +1,77 @@
+# name: test/sql/rp_select_mde.test
+# description: rp_select(method := 'mde'): getMDE on the coarsening path, against a histogram of validation points
+# group: [sql]
+
+require rp
+
+# a 2-D mixture: training (3 of 4 points) and validation (1 of 4) histograms on the same box and depth
+statement ok
+CREATE TABLE pts AS SELECT i, [[0.3, 0.7, 0.5][i % 3 + 1] + 0.08 * sqrt(-2 * ln(((hash(i, 0) % 1000003) + 0.5) / 1000003.0))
+    * cos(2 * pi() * ((hash(i, 1) % 1000003) + 0.5) / 1000003.0), [0.3, 0.6, 0.8][i % 3 + 1] + 0.08
+    * sqrt(-2 * ln(((hash(i, 2) % 1000003) + 0.5) / 1000003.0)) * cos(2 * pi() * ((hash(i, 3) % 1000003) + 0.5) / 1000003.0)] AS x
+FROM range(20000) r(i);
+
+statement ok
+CREATE TABLE tr AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 20, threshold := 5) AS h FROM pts WHERE i % 4 <> 0;
+
+statement ok
+CREATE TABLE va AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 20, threshold := 5) AS h FROM pts WHERE i % 4 = 0;
+
+# a state of the path: fewer leaves than the finest, more than one, a valid histogram (rp_to_blob checks the leaves
+# partition the cells), the training points' n kept; the same for 'MDE' in capitals
+query IIII
+SELECT len(m.leaves) < len(tr.h.leaves), len(m.leaves) > 1, rp_from_blob(rp_to_blob(m)).n = tr.h.n,
+       len(rp_select(tr.h, method := 'MDE', validation := va.h).leaves) = len(m.leaves)
+FROM tr, va, (SELECT rp_select(tr.h, method := 'mde', validation := va.h) AS m FROM tr, va);
+----
+true	true	true	true
+
+# the choice on this sample, kept as a regression value (the core tests check it against a brute force)
+query I
+SELECT len(rp_select(tr.h, method := 'mde', validation := va.h).leaves) FROM tr, va;
+----
+452
+
+# a NULL histogram: NULL
+query I
+SELECT rp_select(NULL, method := 'mde', validation := va.h) IS NULL FROM va;
+----
+true
+
+# errors: no validation histogram, k < 4 (getMDE never ends), fewer leaves than k, another box or depth, no cells,
+# a NULL k
+statement error
+SELECT rp_select(h, method := 'mde') FROM tr;
+----
+needs validation
+
+statement error
+SELECT rp_select(tr.h, method := 'mde', validation := va.h, k := 3) FROM tr, va;
+----
+k >= 4
+
+statement error
+SELECT rp_select(rp_histogram([x[1]], [0.0], [1.0], 2, threshold := 100000), method := 'mde',
+                 validation := rp_histogram([x[1]], [0.0], [1.0], 2)) FROM pts;
+----
+at least k = 10 leaves
+
+statement error
+SELECT rp_select(tr.h, method := 'mde', validation := (SELECT rp_histogram(x, [0.0, 0.0], [2.0, 1.0], 20) FROM pts)) FROM tr;
+----
+root box and depth D
+
+statement error
+SELECT rp_select(tr.h, method := 'mde', validation := (SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 19) FROM pts)) FROM tr;
+----
+root box and depth D
+
+statement error
+SELECT rp_select(tr.h, method := 'mde', validation := (SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 20, keep_cells := false) FROM pts)) FROM tr;
+----
+needs its cells
+
+statement error
+SELECT rp_select(tr.h, method := 'mde', validation := va.h, k := NULL) FROM tr, va;
+----
+k must not be NULL

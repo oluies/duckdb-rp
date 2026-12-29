@@ -451,6 +451,14 @@ def _(dataclass, heapq, math, np, pa, time):
         t_mde = time.perf_counter() - t1 - t_check
         with prof("MDE: the chosen state as an rp histogram"):
             histogram_at(con, best, n_in, depth, "mde")
+        # the same choice in SQL: rp_select(method := 'mde') over a histogram of the validation points (NOTES.md,
+        # Section 20), its leaves equal to the Python's
+        with prof("check: rp_select(method := 'mde') in SQL"):
+            con.execute(f"CREATE OR REPLACE TABLE vhist AS SELECT rp_histogram(x, {box}, {depth}, threshold := {limit}) AS h FROM val")
+            con.execute(f"CREATE OR REPLACE TABLE mde_sql AS SELECT rp_select(f.h, method := 'mde', validation := v.h, k := {k}) AS h FROM finest f, vhist v")
+            same = "SELECT label, count FROM rp_leaves((SELECT h FROM {}))"
+            assert con.execute(f"({same.format('mde')}) EXCEPT ({same.format('mde_sql')})").fetchall() == []
+            assert con.execute(f"({same.format('mde_sql')}) EXCEPT ({same.format('mde')})").fetchall() == []
         with prof("LOO-CV: rp_select"):
             con.execute("CREATE OR REPLACE TABLE loocv AS SELECT rp_select(h) AS h FROM finest")
         leaves = {t: con.execute(f"SELECT len(h.leaves) FROM {t}").fetchone()[0] for t in ("finest", "mde", "loocv")}
