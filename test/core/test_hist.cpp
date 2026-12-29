@@ -661,6 +661,42 @@ std::vector<rp::PathStep> NaivePath(const rp::Histogram &h, std::vector<double> 
 	}
 }
 
+void TestSelectShortcuts() {
+	// SelectHistogram returns the input when the best step is 0 and pass 1's leaves when it is the last, without a
+	// replay; every case must equal CoarsenTo at SelectStep, and the three cases (0, last, between) must all occur
+	std::mt19937_64 rng(31);
+	std::normal_distribution<double> g(0.5, 0.15);
+	std::uniform_real_distribution<double> u(0.0, 1.0);
+	bool at0 = false, atLast = false, between = false, same = true;
+	for (int rep = 0; rep < 12; rep++) {
+		double lo[2] = {0, 0}, hi[2] = {1, 1};
+		Paving pav = Paving::Make(lo, hi, 2, 16);
+		rp::CellCounts counts;
+		double x[2], work[4];
+		for (int i = 0; i < 200 + 150 * rep; i++) {
+			x[0] = rep % 2 ? u(rng) : std::min(1.0, std::max(0.0, g(rng)));
+			x[1] = rep % 2 ? u(rng) : std::min(1.0, std::max(0.0, g(rng)));
+			Label l;
+			rp::CellOf(pav, x, work, &l);
+			counts.Add(l);
+		}
+		auto h = rp::MakeHistogram(pav, P(Priority::SEB, 3 + rep % 4), counts.Sorted(), 0);
+		for (double tau : {1e-6, 0.5, 2.0, 1e9}) {
+			const auto path = rp::CoarseningPath(h, tau);
+			for (auto m : {rp::SelectMethod::LOOCV, rp::SelectMethod::PENALISED}) {
+				const size_t k = rp::SelectStep(path, m);
+				at0 = at0 || k == 0;
+				atLast = atLast || k + 1 == path.size();
+				between = between || (k > 0 && k + 1 < path.size());
+				same =
+				    same && LeafStr(rp::SelectHistogram(h, m, tau).leaves) == LeafStr(rp::CoarsenTo(h, path, k).leaves);
+			}
+		}
+	}
+	CHECK(same);
+	CHECK(at0 && atLast && between);
+}
+
 void TestCoarsenAgainstNaive() {
 	// random histograms at D = 40 (every label fits 64 bits: the coarsener's flat table) and D = 100, where a pair of
 	// points that part only at depth about 80 forces leaves below depth 63 (its fallback map); SEB and SPC. SPC
@@ -821,6 +857,7 @@ void RunHistTests() {
 	TestFlatMap();
 	TestFlatMapErase();
 	TestCoarsenAgainstNaive();
+	TestSelectShortcuts();
 	TestSortedOrder();
 	TestAbsorbParallel();
 }

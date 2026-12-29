@@ -14,6 +14,21 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-29: rp_select skips its replay at either end of the path ([#69](https://github.com/oluies/duckdb-rp/pull/69))
+
+`rp_select` makes two passes: the first finds the best step on the whole coarsening path, the second replays the
+merges up to it. When the best step is the last (LOO-CV often picks the root of a uniform sample) the first pass
+already ends in that state, and when it is step 0 the answer is the input; both now return without the second
+pass. The first pass's tables are freed before the second builds its own. Same leaves (a core test checks all
+three cases against `CoarsenTo`). 10^7 2-D points from a DuckDB file, the histogram built in the same query (about
+1 s), three runs each, interleaved, load average 5 to 9:
+
+| `rp_select`, 10^7 points | before | after |
+|---|---|---|
+| best at the last step: D = 40, `threshold := 10`, 1,436,486 leaves, LOO-CV picks 1 | 3.06-4.53 s, 2,055-2,059 MiB | 1.92-2.77 s, 2,000-2,001 MiB |
+| best at step 0: the same, `method := 'penalised', tau := 1e9` | 2.52-2.67 s, 2,087-2,088 MiB | 1.91-2.38 s, 2,001-2,005 MiB |
+| best in between: the 2-D mixture, SPC, `threshold := 1e-7`, 11,578 leaves picked | 9.31-10.62 s, 2,668-2,669 MiB | 9.51-10.29 s, 2,581 MiB |
+
 ## 2026-12-29: rp_density_scan reads the histogram once per query ([#68](https://github.com/oluies/duckdb-rp/pull/68))
 
 `rp_density` gets `h` through a cross product that copies its leaves for every chunk of rows; #64 kept the cells
