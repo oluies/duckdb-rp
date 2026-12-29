@@ -116,6 +116,15 @@ for every chunk of rows. At 10⁷ points and 1.4·10⁶ leaves it took 3.6 to 4.
 5.4 to 7.6 s; `rp_select` keeps the cells, so it shortens only the leaves. `x` may be a list or an array of numbers.
 The densities are `rp_density`'s, NULL for a NULL `h` (or one whose fields are all NULL), row or coordinate.
 
+A repeated output name gets `_1`, `_2` and so on, as a subquery's columns do. So when the input already has a
+`density` column, the new one is `density_1`; to compare two histograms, chain two scans:
+
+```sql
+SELECT id, density AS under_a, density_1 AS under_b
+FROM rp_density_scan((SELECT * FROM rp_density_scan((SELECT id, x FROM points), getvariable('a'))),
+                     getvariable('b'));
+```
+
 ## rp_leaves
 
 `rp_leaves(h) -> TABLE(label, depth, count, volume, density)`: the leaves, left to right. `h` can be a scalar

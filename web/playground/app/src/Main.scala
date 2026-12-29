@@ -40,8 +40,10 @@ object Main:
   val scoreOn = Var("hist")
   val scoreResult = Var("")
   val scoreScript = Var("")
-  /** The settings of the last run, which built hist and shown: the scored rows come from its data set. */
-  private var lastRun: Option[Settings] = None
+  /** The settings of the last run that finished, which built hist and shown: the scored rows come from its data
+    * set. None while a run is under way or after one failed (its tables may be half rebuilt): no scoring then.
+    */
+  val lastRun = Var(Option.empty[Settings])
   private var session: Option[DuckSession] = None
   private var canvas: Option[dom.HTMLCanvasElement] = None
 
@@ -84,12 +86,13 @@ object Main:
   def run(): Unit = session.foreach { s =>
     val st = settings
     busy.set(true)
+    lastRun.set(None)
     script.set(Sql.script(st))
     status.set("Running in DuckDB-WASM ...")
     val start = dom.window.performance.now()
     runOn(s, st).onComplete {
       case Success(_) =>
-        lastRun = Some(st)
+        lastRun.set(Some(st))
         status.set(f"Done in ${(dom.window.performance.now() - start) / 1000}%.2f s, in this browser.")
         busy.set(false)
         redraw()
@@ -118,7 +121,7 @@ object Main:
         f"(SET VARIABLE $tVar%.2f s, the scan $tScan%.2f s). Sums of the densities: $a%.6g and $b%.6g" +
         (if same then ", the same." else ", which differ: please report this.")
 
-  def score(): Unit = for s <- session; st <- lastRun do {
+  def score(): Unit = for s <- session; st <- lastRun.now() do {
     val (m, table) = (scoreRows, scoreOn.now())
     busy.set(true)
     scoreScript.set(Scoring.script(st, m, table))
@@ -210,7 +213,8 @@ object Main:
             scoreLog.now(), scoreLog.set),
           choice("Histogram", scoreOn, Seq("hist" -> "the threshold tree", "shown" -> "the one drawn")))),
       div(cls := "actions",
-        button(typ := "button", cls := "primary", disabled <-- ready.signal.combineWith(busy.signal).map((r, b) => !r || b),
+        button(typ := "button", cls := "primary",
+          disabled <-- lastRun.signal.combineWith(busy.signal).map((l, b) => l.isEmpty || b), // before a run too
           "Score rows", onClick --> (_ => score()))),
       p(cls := "result", child.text <-- scoreResult.signal),
       pre(cls("empty") <-- scoreScript.signal.map(_.isEmpty), child.text <-- scoreScript.signal),
