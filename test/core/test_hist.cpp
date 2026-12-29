@@ -521,6 +521,11 @@ void TestFlatMap() {
 void TestFlatMapErase() {
 	rp::FlatMap64 empty;
 	CHECK(empty.Find(5) == nullptr && !empty.Erase(5));
+	// key 0 marks an empty slot: never present, so Find(0) is nullptr and Erase(0) false, the table unchanged
+	rp::FlatMap64 zero;
+	zero[7] = 1;
+	CHECK(zero.Find(0) == nullptr && !zero.Erase(0) && !zero.Erase(0));
+	CHECK(zero.size() == 1 && zero.Find(7) && *zero.Find(7) == 1);
 	// against std::map. At most 11 keys keeps the table at 16 slots (operator[] grows before it looks, at 12 present),
 	// so probe runs collide and wrap past the end often: where backward-shift deletion goes wrong if it is wrong.
 	std::mt19937_64 rng(23);

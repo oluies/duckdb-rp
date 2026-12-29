@@ -112,6 +112,33 @@ FROM (VALUES (1, [0.6]), (2, NULL::DOUBLE[])) t(g, x) GROUP BY g);
 ----
 [1.0, NULL]
 
+# rp_histogram_stream over no rows writes a NULL histogram too
+query I
+SELECT rp_density(h, [0.5]) IS NULL FROM rp_histogram_stream('SELECT [0.5] FROM range(0)', [0.0], [1.0], 3);
+----
+true
+
+# a non-NULL STRUCT whose fields are all NULL reads as a NULL histogram (the macro cannot tell the two apart); one
+# NULL field among valid ones is still an error (rp_struct_nulls.test)
+query I
+SELECT rp_density({'dim': NULL::INTEGER, 'max_depth': NULL::INTEGER, 'lo': NULL::DOUBLE[], 'hi': NULL::DOUBLE[],
+                   'priority': NULL::VARCHAR, 'threshold': NULL::DOUBLE, 'n': NULL::BIGINT, 'n_skipped': NULL::BIGINT,
+                   'cells': NULL::STRUCT(label UHUGEINT, count BIGINT)[],
+                   'leaves': NULL::STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[]},
+                  [0.5]) IS NULL;
+----
+true
+
+# a computed h is pasted once per field: in WHERE and in TRY, where DuckDB does not merge the copies, the
+# densities are still those of the select list
+query III
+WITH p AS (SELECT [i / 10.0] AS x FROM range(10) r(i))
+SELECT (SELECT count(*) FROM p, h WHERE rp_density(rp_from_blob(rp_to_blob(h)), x) > 0.6),
+       (SELECT count(*) FROM (SELECT rp_density(rp_from_blob(rp_to_blob(h)), x) AS d FROM p, h) WHERE d > 0.6),
+       (SELECT sum(TRY(rp_density(rp_from_blob(rp_to_blob(h)), x))) FROM p, h);
+----
+4	4	12.5
+
 # the same densities from a scalar subquery and from a join, and from rp_density_tree given the whole STRUCT
 query I
 SELECT rp_density((SELECT h FROM h), [0.5]) = rp_density_tree((SELECT h FROM h), [0.5])
