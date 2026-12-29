@@ -801,3 +801,37 @@ the box and the depth chosen by the user. Under C the estimate is the histogram'
 
 Verify against v0.2.0's `EBHarness` runs (`docs/EXAMPLES.md`, heavy-tailed and exploding truths, arms A, B, C), as
 the examples notebook does for the published choices.
+
+## 19. Passing one histogram to rp_density once per query (design, not built)
+
+`rp_density(h, x)` gets `h` through a cross product or a scalar subquery, and DuckDB's cross product reads its
+one-row side again for every chunk of rows (`CrossProductExecutor::NextValue` -> `ColumnDataCollection::Scan`,
+sampled 2026-12-28). #64 made `rp_density` a macro so the cells stay out of that join; the leaves still cross it.
+Measured on 10^7 2-D points, D = 40, 1,436,486 leaves (benchmark/HISTORY.md, 2026-12-28):
+
+| how `h` reaches the rows | time |
+|---|---|
+| joined, whole STRUCT (before #64) | 32.6-41.1 s |
+| joined, field by field (#64) | 10.7-13.9 s |
+| `sum(len(h.leaves))` alone over the same join | about 6 s |
+| `getvariable('h')`, a constant: DuckDB rebuilds the STRUCT's vectors for every chunk | 592 s |
+| the histogram alone (`rp_histogram`) | 1.6 s |
+
+So with many leaves the floor of any "h per chunk" design is DuckDB copying the leaves, about 6 s here. Three ways
+to give `h` once:
+
+1. **An in-out table function** (C++ API `in_out_function`; the C API has none):
+   `FROM rp_density_scan((SELECT * FROM points), getvariable('h'))`, or `h := (SELECT ...)` if the binder takes it
+   (Section 10: DuckDB 2.0 rejects subqueries as table function arguments, so that needs checking). Table function
+   parameters are evaluated at bind, so the histogram is read and indexed once; rows stream through and come out
+   with a `density` column added. No global state. Costs: a second way to compute densities, and the output must
+   carry the input columns through.
+2. **A handle**: `rp_histogram_ref(h) -> UBIGINT` (a 64-bit hash of the tree) stores the parsed histogram and its
+   leaf index in a process-wide cache, and `rp_density_ref(ref, x)` looks it up; only 8 bytes cross the join.
+   Costs: global mutable state, a cache bound and eviction, and a value that means nothing in another process or
+   after eviction (an error then, never a wrong density).
+3. **One row**: `rp_density_list(h, list(x))` evaluates everything in one call. No new state, but every point is
+   held in one list, and row order is the only link back to the rows.
+
+Recommended: prototype 1 and measure it against the 1.6 s floor before anything else; 2 only if 1 cannot take the
+histogram at bind. Keep `rp_density` (the macro) as the default either way.

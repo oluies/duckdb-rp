@@ -57,7 +57,18 @@ Peak RSS went up on macOS: 1,389-1,404 to 1,418-1,444 MiB (d = 2), 1,936 to 1,97
 2,846 MiB (the path). It is not live data: `vmmap --summary` at the peak shows the malloc heap smaller than before
 (158 MB of small blocks against 354 MB, 76,000 allocations against 2.3 million) and 978 MB of "Malloc Large
 (empty)", large blocks already freed that the allocator keeps resident. Building without `Reserve` gave the same
-peak. Linux, where glibc returns blocks that large on free, was not measured.
+peak.
+
+On Linux the rise does not happen; peak RSS falls 7-10%. Measured on 2026-12-29 with the CI's `linux_arm64` builds
+of main before and after this pull request (`da52c58`, `dfbf7bf`) and DuckDB v2.0.1's Linux CLI, in a Debian
+container with 8 CPUs and 16 GB on the same Mac, the same points file, GNU `time` for the peak; three runs each,
+interleaved, histograms with their cells:
+
+| 10^7 points, Linux | before | after |
+|---|---|---|
+| `rp_select`, d = 2, D = 40, `threshold := 10` | 6.02-8.48 s, 1,691-1,695 MiB | 3.42-3.69 s, 1,518-1,545 MiB |
+| `rp_select`, d = 10, D = 60, `threshold := 10` | 6.25-6.93 s, 2,207-2,227 MiB | 3.73-4.46 s, 2,054-2,077 MiB |
+| `rp_coarsening_path`, 2-D mixture, SPC | 11.99-12.87 s, 2,170-2,188 MiB | 6.93-7.88 s, 2,013-2,018 MiB |
 
 Deep labels: 400,000 uniform 10-D points at D = 100 with `threshold := 0`, so the tree goes past depth 63 and the
 path has 32,600,355 steps. "Before" is main. Main already moved a lone leaf up by re-keying its map node; the flat
