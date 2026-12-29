@@ -26,11 +26,14 @@ leaves; three runs each, interleaved, on a loaded machine (load average 16 to 60
 |---|---|---|
 | `rp_density(h, x)`, `h` joined in, with cells | 15.23-18.17 s | 3.2-3.5 GB |
 | `rp_density(h, x)`, `h` joined in, `keep_cells := false` | 14.38-15.81 s | 3.3 GB |
-| `rp_density_scan`, `h` from `SET VARIABLE`, with cells | 7.75-9.87 s | 4.6 GB |
+| `rp_density_scan`, `h` from `SET VARIABLE`, with cells | 7.75-9.87 s; 6.25-6.37 s once bind drops the cells | 4.6 GB |
+| `rp_density_scan`, `h` from `SET VARIABLE` of `struct_update(h, cells := NULL)` | 4.51-4.62 s | 2.8 GB |
 | `rp_density_scan`, `h` from `SET VARIABLE`, `keep_cells := false` | 3.62-4.22 s | 1.9 GB |
 
-With its cells the variable is the cost: `SET VARIABLE h = (...)` alone took 7.6 s and 4.5 GB, DuckDB holding the
-whole STRUCT as one value. Building the histogram alone takes about 1.6 s.
+With its cells the variable is the cost: `SET VARIABLE h = (...)` alone took 5.4-7.6 s and 4.5 GB, DuckDB holding
+the whole STRUCT as one value. Bind first copied it again, cells included; after review it drops them before the
+cast, and the "once bind drops the cells" and `struct_update` rows are two later runs (load average about 15).
+Building the histogram alone takes about 1.6 s.
 
 ## 2026-12-28: rp_density keeps the cells out of the join ([#64](https://github.com/oluies/duckdb-rp/pull/64))
 

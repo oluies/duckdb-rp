@@ -40,6 +40,8 @@ object Main:
   val scoreOn = Var("hist")
   val scoreResult = Var("")
   val scoreScript = Var("")
+  /** The settings of the last run, which built hist and shown: the scored rows come from its data set. */
+  private var lastRun: Option[Settings] = None
   private var session: Option[DuckSession] = None
   private var canvas: Option[dom.HTMLCanvasElement] = None
 
@@ -87,6 +89,7 @@ object Main:
     val start = dom.window.performance.now()
     runOn(s, st).onComplete {
       case Success(_) =>
+        lastRun = Some(st)
         status.set(f"Done in ${(dom.window.performance.now() - start) / 1000}%.2f s, in this browser.")
         busy.set(false)
         redraw()
@@ -115,8 +118,8 @@ object Main:
         f"(SET VARIABLE $tVar%.2f s, the scan $tScan%.2f s). Sums of the densities: $a%.6g and $b%.6g" +
         (if same then ", the same." else ", which differ: please report this.")
 
-  def score(): Unit = session.foreach { s =>
-    val (st, m, table) = (settings, scoreRows, scoreOn.now())
+  def score(): Unit = for s <- session; st <- lastRun do {
+    val (m, table) = (scoreRows, scoreOn.now())
     busy.set(true)
     scoreScript.set(Scoring.script(st, m, table))
     scoreResult.set("Scoring ...")
@@ -200,7 +203,7 @@ object Main:
         "n = 10⁵, D = 40 and threshold 1, 10⁶ rows against the threshold tree's 10⁵ leaves took 1.9 s and " +
         "1.3 s in Safari. Times in a browser vary from run to run, so score a few times. The variable holds the " +
         "whole histogram, cells included, so for a large one build it with ", code("keep_cells := false"),
-        " or rp_select it first."),
+        " or set ", code("struct_update(h, cells := NULL)"), "; rp_select keeps the cells."),
       div(cls := "settings",
         fieldSet(legend("Scoring"),
           slider(scoreLog.signal.map(v => f"Rows to score: ${math.round(math.pow(10, v))}%,d"), 3, 6, 0.1,

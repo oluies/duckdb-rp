@@ -845,6 +845,8 @@ histogram at bind. Keep `rp_density` (the macro) as the default either way.
   numbers, cast to DOUBLE[] per chunk.
 - 10^7 points, 1.4M leaves, three runs interleaved on a loaded machine: 3.6-4.2 s and 1.9 GB with `keep_cells :=
   false`, against `rp_density`'s 14.4-15.8 s and 3.3 GB.
-- With the cells the variable is the cost: `SET VARIABLE` alone took 7.6 s and 4.5 GB, the whole STRUCT made one
-  Value; the scan then took 7.8-9.9 s. So the docs say to build `h` without cells or `rp_select` it first.
+- With the cells the variable is the cost: `SET VARIABLE` alone took 5.4-7.6 s and 4.5 GB, the whole STRUCT made one
+  Value. Bind first copied that Value again, cells included (7.8-9.9 s in all); it now drops the cells before the
+  cast (`TreeOnly`), and the whole query takes about what `SET VARIABLE` does (6.3 s). So the docs say to build `h`
+  with `keep_cells := false` or to set `struct_update(h, cells := NULL)` (4.5 s); `rp_select` keeps the cells.
 - Option 2 (a handle) is not needed for this; it would still save the variable's copy of the leaves.

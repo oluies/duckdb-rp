@@ -57,6 +57,22 @@ SELECT count(*) FILTER (WHERE density IS NULL) FROM rp_density_scan((SELECT * FR
 ----
 10
 
+# a STRUCT whose fields are all NULL is a NULL histogram, as for rp_density (rp_density_leaves.test)
+query I
+SELECT count(*) FILTER (WHERE density IS NULL) FROM rp_density_scan((SELECT * FROM p),
+    {'dim': NULL::INTEGER, 'max_depth': NULL::INTEGER, 'lo': NULL::DOUBLE[], 'hi': NULL::DOUBLE[],
+     'priority': NULL::VARCHAR, 'threshold': NULL::DOUBLE, 'n': NULL::BIGINT, 'n_skipped': NULL::BIGINT,
+     'cells': NULL::STRUCT(label UHUGEINT, count BIGINT)[],
+     'leaves': NULL::STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[]});
+----
+10
+
+# a fixed-size ARRAY of points works, as for rp_density
+query I
+SELECT list(density ORDER BY id) FROM rp_density_scan((SELECT id, x::DOUBLE[1] AS x FROM p WHERE id < 3), getvariable('hv'));
+----
+[4.0, 4.0, 0.0]
+
 # no rows: no rows
 query I
 SELECT count(*) FROM rp_density_scan((SELECT * FROM p WHERE false), getvariable('hv'));
@@ -104,7 +120,7 @@ the input has no column "nope"
 statement error
 SELECT * FROM rp_density_scan((SELECT id, name AS x FROM p), getvariable('hv'));
 ----
-must be a list of numbers
+must be a list or array of numbers
 
 statement error
 SELECT * FROM rp_density_scan((SELECT [0.5, 0.5] AS x), getvariable('hv'));

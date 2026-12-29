@@ -66,11 +66,38 @@ string XName(TableFunctionBindInput &input) {
 	return StringValue::Get(it->second);
 }
 
+//! The histogram STRUCT's cells field (rp_struct.hpp); rp_density_scan reads only the tree.
+constexpr idx_t kCells = 8;
+
+//! h without its cells: copying millions of cell Values at bind would buy nothing.
+Value TreeOnly(const Value &hv) {
+	const auto &fields = StructValue::GetChildren(hv);
+	vector<Value> kept;
+	for (idx_t f = 0; f < fields.size(); f++) {
+		kept.push_back(f == kCells ? Value(fields[f].type()) : fields[f]);
+	}
+	return Value::STRUCT(hv.type(), std::move(kept));
+}
+
+//! A NULL h, or a STRUCT whose fields are all NULL (cells aside): NULL densities, as rp_density gives.
+bool HistogramNull(const Value &hv) {
+	if (hv.IsNull()) {
+		return true;
+	}
+	const auto &fields = StructValue::GetChildren(hv);
+	for (idx_t f = 0; f < fields.size(); f++) {
+		if (f != kCells && !fields[f].IsNull()) {
+			return false;
+		}
+	}
+	return true;
+}
+
 //! Reads the histogram value once, only its tree (as rp_density), and indexes its leaves.
 void ReadHistogram(const Value &hv, ScanBind &bind) {
 	const auto type = HistogramLogicalType();
 	Vector vec(type, 1);
-	vec.SetValue(0, hv.DefaultCastAs(type));
+	vec.SetValue(0, TreeOnly(hv).DefaultCastAs(type));
 	try {
 		auto h = std::make_shared<rp::Histogram>(rp_read_histogram_tree(reinterpret_cast<duckdb_vector>(&vec), 0));
 		bind.index = std::make_shared<rp::LeafIndex>(*h);
@@ -86,12 +113,14 @@ unique_ptr<FunctionData> Bind(ClientContext &, TableFunctionBindInput &input, ve
 	const string x_name = XName(input);
 	bind->x_col = FindColumn(input.input_table_names, x_name);
 	const auto &x_type = input.input_table_types[bind->x_col];
-	if (x_type.id() != LogicalTypeId::LIST || !ListType::GetChildType(x_type).IsNumeric()) {
-		throw BinderException("rp_density_scan: column \"%s\" must be a list of numbers (DOUBLE[])", x_name);
+	const bool list = x_type.id() == LogicalTypeId::LIST && ListType::GetChildType(x_type).IsNumeric();
+	const bool array = x_type.id() == LogicalTypeId::ARRAY && ArrayType::GetChildType(x_type).IsNumeric();
+	if (!list && !array) {
+		throw BinderException("rp_density_scan: column \"%s\" must be a list or array of numbers (DOUBLE[])", x_name);
 	}
 	bind->cast_x = x_type != LogicalType::LIST(LogicalType::DOUBLE);
 	const Value &hv = input.inputs.back(); // the histogram, evaluated before bind
-	if (!hv.IsNull()) {
+	if (!HistogramNull(hv)) {
 		ReadHistogram(hv, *bind);
 	}
 	return_types = input.input_table_types;
@@ -152,11 +181,12 @@ OperatorResultType Run(ExecutionContext &, TableFunctionInput &data, DataChunk &
 			FlatVector::SetNull(out, row, true);
 		}
 	} else {
-		Vector cast(LogicalType::LIST(LogicalType::DOUBLE), n);
+		unique_ptr<Vector> cast; // only for x of another type: no list buffers per chunk otherwise
 		if (bind.cast_x) {
-			VectorOperations::DefaultCast(input.data[bind.x_col], cast, n);
+			cast = make_uniq<Vector>(LogicalType::LIST(LogicalType::DOUBLE), n);
+			VectorOperations::DefaultCast(input.data[bind.x_col], *cast, n);
 		}
-		const Points pts(bind.cast_x ? cast : input.data[bind.x_col]);
+		const Points pts(cast ? *cast : input.data[bind.x_col]);
 		vector<double> work(2 * idx_t(bind.h->paving.d));
 		for (idx_t row = 0; row < n; row++) {
 			if (!DensityRow(bind, pts, row, work.data(), &result[row])) {

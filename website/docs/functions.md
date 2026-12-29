@@ -111,9 +111,10 @@ SELECT id, density FROM rp_density_scan((SELECT id, x FROM points), getvariable(
 
 Use it for many rows and a histogram of many leaves: `rp_density` gets `h` through a join that copies its leaves
 for every chunk of rows. At 10⁷ points and 1.4·10⁶ leaves it took 3.6 to 4.2 s against `rp_density`'s 14.4 to
-15.8 s. Build `h` with `keep_cells := false`, or `rp_select` it first: a variable holds the whole STRUCT, and with
-the cells `SET VARIABLE` alone took 7.6 s. The densities are `rp_density`'s, NULL for a NULL `h`, row or
-coordinate.
+15.8 s. Keep the cells out of the variable: build `h` with `keep_cells := false`, or set
+`struct_update(h, cells := NULL)`. A variable holds the whole STRUCT, and with the cells `SET VARIABLE` alone took
+5.4 to 7.6 s; `rp_select` keeps the cells, so it shortens only the leaves. `x` may be a list or an array of numbers.
+The densities are `rp_density`'s, NULL for a NULL `h` (or one whose fields are all NULL), row or coordinate.
 
 ## rp_leaves
 
