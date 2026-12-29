@@ -232,7 +232,12 @@ void rp_write_histogram(duckdb_vector out, idx_t row, const rp::Histogram &h) {
 
 void rp_write_histogram_null(duckdb_vector out, idx_t row) {
 	for (idx_t f : {LO, HI, CELLS, LEAVES}) {
-		AppendList(Child(out, f), row, 0);
+		AppendList(Child(out, f), row, 0); // empty entries keep the later rows' list offsets in order
+	}
+	// every field NULL too, as DuckDB's own NULL STRUCTs have: h.field reads the child alone, and rp_density's
+	// macro sees a NULL h only as all fields NULL
+	for (idx_t f = 0; f < FIELD_COUNT; f++) {
+		SetRowNull(Child(out, f), row);
 	}
 	SetRowNull(out, row);
 }

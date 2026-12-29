@@ -14,6 +14,27 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-28: rp_density keeps the cells out of the join ([#64](https://github.com/oluies/duckdb-rp/pull/64))
+
+`rp_density(h, x)` is usually given one histogram for all rows, by a join or a scalar subquery, and DuckDB's cross
+product reads its one-row side again for every chunk of rows: the whole STRUCT, cells included, although
+`rp_density` reads only the header, the root box and the leaves. Sampled, `memmove` under
+`CrossProductExecutor::NextValue` was most of the query. `rp_density` is now a macro that passes `h` field by
+field (cells NULL) to the C-API function, renamed `rp_density_tree`, and projection pushdown leaves the cells out.
+A scalar subquery is planned once, as a CTE. Results are the same. 10^7 2-D points from a DuckDB file, the
+histogram built in the same query (about 1.6 s), D = 40, `threshold := 10`, 1,436,486 leaves; the join three runs
+each, interleaved, the subquery one, on a loaded machine (load average about 45):
+
+| `sum(rp_density(h, x))` over 10^7 points | before | after |
+|---|---|---|
+| joined: `FROM u2, (SELECT rp_histogram(...) AS h FROM u2)` | 32.59-41.06 s, 8.2-8.3 GB | 10.69-13.85 s, 3.5 GB |
+| scalar subquery: `rp_density((SELECT rp_histogram(...) FROM u2), x)` | 35.03 s, 8.2 GB | 11.75 s, 5.3 GB |
+
+The leaves still cross the join for every chunk (`sum(len(h.leaves))` alone over the same join takes about 6 s),
+so a histogram of millions of leaves is still best `rp_select`ed first. A per-entry fast path for the leaf
+comparison was tried and made no difference. `getvariable('h')` is far slower (592 s): DuckDB rebuilds the
+constant STRUCT as vectors for every chunk.
+
 ## 2026-12-28: the coarsener's leaves in a flat table ([#62](https://github.com/oluies/duckdb-rp/pull/62))
 
 `rp_select` and `rp_coarsening_path` keep the current leaves in a label -> count table. It was a node-based
