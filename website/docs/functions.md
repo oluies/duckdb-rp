@@ -116,7 +116,7 @@ SELECT id, density FROM rp_density_scan((SELECT id, x FROM points), getvariable(
 The query is the faster form: it runs once, on a connection of its own, and the histogram is read from its result
 with the cells left in storage. It must return one row (none gives NULL densities), and it sees committed tables
 only, not the caller's temporary ones, as `rp_histogram_stream`'s query does. At 10⁷ points and 1.4·10⁶ leaves
-stored in a table it took 0.54 to 1.03 s, against 1.7 to 2.0 s through a variable and 12 to 13 s with `rp_density`.
+stored in a table it took 1.1 to 1.9 s, against 1.7 to 2.5 s through a variable and 12 to 13 s with `rp_density`.
 
 Use it for many rows and a histogram of many leaves: `rp_density` gets `h` through a join that copies its leaves
 for every chunk of rows. With a variable, keep the cells out of it: build `h` with `keep_cells := false`, or set

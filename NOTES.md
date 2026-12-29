@@ -850,13 +850,14 @@ histogram at bind. Keep `rp_density` (the macro) as the default either way.
   cast (`TreeOnly`), and the whole query takes about what `SET VARIABLE` does (6.3 s). So the docs say to build `h`
   with `keep_cells := false` or to set `struct_update(h, cells := NULL)` (4.5 s); `rp_select` keeps the cells.
 - Option 2 (a handle) is not needed for this; it would still save the variable's copy of the leaves.
-- **h as a query string** (`rp_density_scan(input, 'SELECT h FROM hist')`): bind runs the query on an internal
-  connection, wrapped to select the tree's fields (`{'dim': h.dim, ..., 'cells': NULL, 'leaves': h.leaves}`), so
+- **h as a query string** (`rp_density_scan(input, 'SELECT h FROM hist')`): bind only notes the string; the global
+  init runs the query, once per execution, on an internal connection, wrapped to select the tree's fields (`{'dim': h.dim, ..., 'cells': NULL, 'leaves': h.leaves}`), so
   projection pushdown leaves the cells in storage, and reads the histogram from the result vector: no Value of the
   leaves. DuckDB allows no overloads beside a TABLE parameter, so `h` is typed ANY and bind tells a string from a
-  histogram. 10^7 rows, 1.4M leaves stored in a table: 0.54-1.03 s and 0.37 GB, against 1.7-2.0 s and 1.2 GB through
+  histogram. 10^7 rows, 1.4M leaves stored in a table: 1.05-1.85 s and 0.37 GB, against 1.7-2.5 s and 1.2 GB through
   a variable (cells left out) and 12.0-12.8 s and 2.4 GB with `rp_density`. The query sees committed tables only and
   must return one row and one column; its fields are cast to the histogram's types (a literal's `[0.0]` is
   DECIMAL[]). It runs in the global init, once per execution, driven task by task like rp_histogram_stream's
   (`src/include/rp_query.hpp`): at bind `max_execution_time` did not stop it (229 s against a 1 s limit; 1.65 s at
-  init), and a prepared statement now reads the histogram as it is when it executes.
+  init), and a prepared statement now reads the histogram as it is when it executes. The global state overrides
+  `MaxThreads()`: its default, 1, would run the whole pipeline on one thread (7.5-10.4 s here).

@@ -35,7 +35,7 @@ struct Tree {
 };
 
 struct ScanBind : public TableFunctionData {
-	Tree tree; //!< h given as a value: read at bind
+	Tree tree; //!< h given as a value: read at bind (a query string is run at global init)
 	bool from_query = false;
 	string query; //!< h given as a query: run when the query executes (global init), not at bind
 	idx_t x_col = 0;
@@ -45,6 +45,11 @@ struct ScanBind : public TableFunctionData {
 //! The histogram one execution scores against.
 struct ScanState : public GlobalTableFunctionState {
 	Tree tree;
+	//! The default is 1, and a pipeline runs as its least parallel operator: the tree is read-only after Init and
+	//! Run's buffers are its own, so the rows may be scored on every thread the input's scan gives them.
+	idx_t MaxThreads() const override {
+		return GlobalTableFunctionState::MAX_THREADS;
+	}
 };
 
 idx_t FindColumn(const vector<Identifier> &names, const string &want) {
