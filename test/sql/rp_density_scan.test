@@ -141,7 +141,7 @@ must return one row
 statement error
 SELECT * FROM rp_density_scan((SELECT * FROM p), 'SELECT h FROM no_such_table');
 ----
-the histogram query failed
+no_such_table does not exist
 
 statement error
 SELECT * FROM rp_density_scan((SELECT * FROM p), NULL::VARCHAR);
@@ -155,7 +155,55 @@ CREATE TEMP TABLE th AS SELECT h FROM h;
 statement error
 SELECT * FROM rp_density_scan((SELECT * FROM p), 'SELECT h FROM th');
 ----
-the histogram query failed
+th does not exist
+
+# review 3427: the query's fields are cast to the histogram's types ([0.0] is DECIMAL[] here, as in the literal
+# passed as a value above)
+query I
+SELECT density FROM rp_density_scan((SELECT [0.3] AS x), 'SELECT {''dim'': 1, ''max_depth'': 1, ''lo'': [0.0], ''hi'': [1.0],
+    ''priority'': ''seb'', ''threshold'': 10.0, ''n'': 2, ''n_skipped'': 0, ''cells'': NULL::STRUCT(label UHUGEINT, count BIGINT)[],
+    ''leaves'': [{''label'': 2::UHUGEINT, ''depth'': 1, ''count'': 2, ''volume'': 0.5, ''density'': 4.0}]} AS h');
+----
+2.0
+
+# a prepared statement reads the histogram again on every execution
+statement ok
+CREATE TABLE hp AS SELECT h FROM h;
+
+statement ok
+PREPARE scored AS SELECT list(density ORDER BY id) FROM rp_density_scan((SELECT id, x FROM p WHERE id < 2), 'SELECT h FROM hp');
+
+query I
+EXECUTE scored;
+----
+[4.0, 4.0]
+
+statement ok
+UPDATE hp SET h = (SELECT rp_histogram([x], [0.0], [1.0], 3, threshold := 10) FROM (VALUES (0.05), (0.9), (0.3), (0.06)) t(x));
+
+query I
+EXECUTE scored;
+----
+[1.0, 1.0]
+
+# h neither a histogram nor a string; a histogram value whose fields are in another order
+statement error
+SELECT * FROM rp_density_scan((SELECT * FROM p), 5);
+----
+h must be a histogram or a query string
+
+query I
+SELECT density FROM rp_density_scan((SELECT [0.3] AS x), {'leaves': [{'label': 2::UHUGEINT, 'depth': 1, 'count': 2,
+    'volume': 0.5, 'density': 4.0}], 'cells': NULL::STRUCT(label UHUGEINT, count BIGINT)[], 'dim': 1, 'max_depth': 1,
+    'lo': [0.0], 'hi': [1.0], 'priority': 'seb', 'threshold': 10.0, 'n': 2, 'n_skipped': 0});
+----
+2.0
+
+# the histogram query must return one column
+statement error
+SELECT * FROM rp_density_scan((SELECT * FROM p), 'SELECT h, h AS h2 FROM h');
+----
+must return one column
 
 # errors: no such column, not DOUBLE[], the wrong dimension, a malformed histogram, a subquery for h
 statement error

@@ -17,6 +17,7 @@
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "rp_extension.hpp"
 #include "rp_hist.hpp"
+#include "rp_query.hpp"
 #include "rp_struct.hpp"
 
 #include <memory>
@@ -27,11 +28,23 @@ LogicalType HistogramLogicalType();
 
 namespace {
 
-struct ScanBind : public TableFunctionData {
+//! The histogram read once, and its leaf index.
+struct Tree {
 	std::shared_ptr<const rp::Histogram> h; //!< null for a NULL h: every density NULL
 	std::shared_ptr<const rp::LeafIndex> index;
+};
+
+struct ScanBind : public TableFunctionData {
+	Tree tree; //!< h given as a value: read at bind
+	bool from_query = false;
+	string query; //!< h given as a query: run when the query executes (global init), not at bind
 	idx_t x_col = 0;
 	bool cast_x = false; //!< x is a list of another numeric type ([0.3] is DECIMAL[]): cast per chunk
+};
+
+//! The histogram one execution scores against.
+struct ScanState : public GlobalTableFunctionState {
+	Tree tree;
 };
 
 idx_t FindColumn(const vector<Identifier> &names, const string &want) {
@@ -70,15 +83,20 @@ string XName(TableFunctionBindInput &input) {
 	return StringValue::Get(it->second);
 }
 
-//! The histogram STRUCT's cells field (rp_struct.hpp); rp_density_scan reads only the tree.
+//! The histogram STRUCT's cells field in the result of the wrapped histogram query (rp_struct.hpp's order).
 constexpr idx_t kCells = 8;
+
+//! Whether field `f` of a STRUCT value h is its cells, found by name: a literal may order its fields otherwise.
+bool IsCells(const Value &hv, idx_t f) {
+	return StringUtil::CIEquals(StructType::GetChildName(hv.type(), f).GetIdentifierName(), "cells");
+}
 
 //! h without its cells: copying millions of cell Values at bind would buy nothing.
 Value TreeOnly(const Value &hv) {
 	const auto &fields = StructValue::GetChildren(hv);
 	vector<Value> kept;
 	for (idx_t f = 0; f < fields.size(); f++) {
-		kept.push_back(f == kCells ? Value(fields[f].type()) : fields[f]);
+		kept.push_back(IsCells(hv, f) ? Value(fields[f].type()) : fields[f]);
 	}
 	return Value::STRUCT(hv.type(), std::move(kept));
 }
@@ -90,7 +108,7 @@ bool HistogramNull(const Value &hv) {
 	}
 	const auto &fields = StructValue::GetChildren(hv);
 	for (idx_t f = 0; f < fields.size(); f++) {
-		if (f != kCells && !fields[f].IsNull()) {
+		if (!IsCells(hv, f) && !fields[f].IsNull()) {
 			return false;
 		}
 	}
@@ -98,7 +116,7 @@ bool HistogramNull(const Value &hv) {
 }
 
 //! Reads the histogram value once, only its tree (as rp_density), and indexes its leaves.
-void ReadHistogram(const Value &hv, ScanBind &bind) {
+void ReadHistogram(const Value &hv, Tree &bind) {
 	const auto type = HistogramLogicalType();
 	Vector vec(type, 1);
 	vec.SetValue(0, TreeOnly(hv).DefaultCastAs(type));
@@ -128,17 +146,26 @@ bool RowNull(Vector &v) {
 //! h from a query of one row and one column, run on an internal connection (committed tables only, as
 //! rp_histogram_stream). The query is wrapped to select the tree's fields, so projection pushdown leaves the cells
 //! in storage, and the histogram is read from the result vector: no DuckDB Value of its leaves is built.
-void ReadHistogramQuery(ClientContext &context, const string &query, ScanBind &bind) {
+void ReadHistogramQuery(ClientContext &context, const string &query, Tree &bind) {
+	// every field cast to the histogram's type: the reader takes the buffers as they are (a literal's [0.0] is
+	// DECIMAL[], a histogram read back from Parquet has DOUBLE labels)
 	const string wrapped =
-	    "SELECT {'dim': h.dim, 'max_depth': h.max_depth, 'lo': h.lo, 'hi': h.hi, 'priority': h.priority, "
-	    "'threshold': h.threshold, 'n': h.n, 'n_skipped': h.n_skipped, "
-	    "'cells': NULL::STRUCT(label UHUGEINT, count BIGINT)[], 'leaves': h.leaves} FROM (" +
+	    "SELECT {'dim': h.dim::INTEGER, 'max_depth': h.max_depth::INTEGER, 'lo': h.lo::DOUBLE[], "
+	    "'hi': h.hi::DOUBLE[], 'priority': h.priority::VARCHAR, 'threshold': h.threshold::DOUBLE, 'n': h.n::BIGINT, "
+	    "'n_skipped': h.n_skipped::BIGINT, 'cells': NULL::STRUCT(label UHUGEINT, count BIGINT)[], "
+	    "'leaves': h.leaves::STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[]} "
+	    "FROM (" +
 	    query + ") rp_q(h)";
-	auto con = Connection::CreateInternal(*context.db);
-	auto result = con.Query(wrapped);
-	if (result->HasError()) {
-		throw InvalidInputException("rp_density_scan: the histogram query failed: %s", result->GetError());
+	auto con = InternalConnection(context, Preferred {}); // the caller's interrupt and deadline reach it
+	CheckOneColumn(con, query, "rp_density_scan", "the histogram query must return one column");
+	auto prepared = con.Prepare(wrapped);
+	if (prepared->HasError()) {
+		throw InvalidInputException("rp_density_scan: the histogram query failed: %s", prepared->GetError());
 	}
+	vector<Value> none;
+	auto result = prepared->Submit(none);
+	RunToEnd(context, con, *result);
+	ThrowIfFailed(*result, "rp_density_scan: the histogram query failed");
 	auto chunk = result->Fetch();
 	const idx_t rows = chunk ? chunk->size() : 0;
 	if (rows > 1 || (rows == 1 && result->Fetch())) {
@@ -184,19 +211,36 @@ unique_ptr<ScanBind> BindRows(TableFunctionBindInput &input, vector<LogicalType>
 
 //! h is a histogram value (a variable or a literal) or, as a string, a query returning it. DuckDB allows no
 //! overloads beside a TABLE parameter, so h is typed ANY and told apart here.
-unique_ptr<FunctionData> Bind(ClientContext &context, TableFunctionBindInput &input, vector<LogicalType> &return_types,
+unique_ptr<FunctionData> Bind(ClientContext &, TableFunctionBindInput &input, vector<LogicalType> &return_types,
                               vector<Identifier> &names) {
 	auto bind = BindRows(input, return_types, names);
 	const Value &hv = input.inputs.back(); // evaluated before bind
+	if (!hv.IsNull() && hv.type().id() != LogicalTypeId::VARCHAR && hv.type().id() != LogicalTypeId::STRUCT) {
+		throw BinderException("rp_density_scan: h must be a histogram or a query string, not %s", hv.type().ToString());
+	}
 	if (hv.type().id() == LogicalTypeId::VARCHAR) {
 		if (hv.IsNull()) {
 			throw BinderException("rp_density_scan: the histogram query must not be NULL");
 		}
-		ReadHistogramQuery(context, StringValue::Get(hv), *bind);
+		bind->from_query = true;
+		bind->query = StringValue::Get(hv);
 	} else if (!HistogramNull(hv)) {
-		ReadHistogram(hv, *bind);
+		ReadHistogram(hv, bind->tree);
 	}
 	return std::move(bind);
+}
+
+//! A query for h runs here, once per execution: the caller's interrupt and max_execution_time apply (they do not
+//! at bind), and a prepared statement reads the histogram as it is when it executes.
+unique_ptr<GlobalTableFunctionState> Init(ClientContext &context, TableFunctionInitInput &input) {
+	const auto &bind = input.bind_data->Cast<ScanBind>();
+	auto state = make_uniq<ScanState>();
+	if (bind.from_query) {
+		ReadHistogramQuery(context, bind.query, state->tree);
+	} else {
+		state->tree = bind.tree;
+	}
+	return std::move(state);
 }
 
 //! The flat points column of one chunk.
@@ -227,7 +271,7 @@ struct Points {
 };
 
 //! The density at `row`, or false for NULL (a NULL row or coordinate, NaN). A dimension mismatch is an error.
-bool DensityRow(const ScanBind &bind, const Points &pts, idx_t row, double *work, double *out) {
+bool DensityRow(const Tree &bind, const Points &pts, idx_t row, double *work, double *out) {
 	if (pts.AnyNull(row)) {
 		return false;
 	}
@@ -241,10 +285,11 @@ bool DensityRow(const ScanBind &bind, const Points &pts, idx_t row, double *work
 
 OperatorResultType Run(ExecutionContext &, TableFunctionInput &data, DataChunk &input, DataChunk &output) {
 	const auto &bind = data.bind_data->Cast<ScanBind>();
+	const auto &tree = data.global_state->Cast<ScanState>().tree;
 	const idx_t n = input.size();
 	auto &out = output.data[input.ColumnCount()];
 	auto result = FlatVector::GetDataMutable<double>(out);
-	if (!bind.h) {
+	if (!tree.h) {
 		for (idx_t row = 0; row < n; row++) {
 			FlatVector::SetNull(out, row, true);
 		}
@@ -255,9 +300,9 @@ OperatorResultType Run(ExecutionContext &, TableFunctionInput &data, DataChunk &
 			VectorOperations::DefaultCast(input.data[bind.x_col], *cast, n);
 		}
 		const Points pts(cast ? *cast : input.data[bind.x_col]);
-		vector<double> work(2 * idx_t(bind.h->paving.d));
+		vector<double> work(2 * idx_t(tree.h->paving.d));
 		for (idx_t row = 0; row < n; row++) {
-			if (!DensityRow(bind, pts, row, work.data(), &result[row])) {
+			if (!DensityRow(tree, pts, row, work.data(), &result[row])) {
 				FlatVector::SetNull(out, row, true);
 			}
 		}
@@ -277,7 +322,7 @@ void RegisterDensityScan(ExtensionLoader &loader) {
 	                      .AddPositionalOnly("input", LogicalType::TABLE)
 	                      .AddPositionalOnly("h", LogicalType::ANY)
 	                      .AddKeywordOnly("x", LogicalType::VARCHAR, Value("x")),
-	                  nullptr, Bind);
+	                  nullptr, Bind, Init);
 	fun.in_out_function = Run;
 	loader.RegisterFunction(fun);
 }

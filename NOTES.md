@@ -856,4 +856,7 @@ histogram at bind. Keep `rp_density` (the macro) as the default either way.
   leaves. DuckDB allows no overloads beside a TABLE parameter, so `h` is typed ANY and bind tells a string from a
   histogram. 10^7 rows, 1.4M leaves stored in a table: 0.54-1.03 s and 0.37 GB, against 1.7-2.0 s and 1.2 GB through
   a variable (cells left out) and 12.0-12.8 s and 2.4 GB with `rp_density`. The query sees committed tables only and
-  must return one row; unlike rp_histogram_stream it is not driven task by task, so an interrupt waits for it.
+  must return one row and one column; its fields are cast to the histogram's types (a literal's `[0.0]` is
+  DECIMAL[]). It runs in the global init, once per execution, driven task by task like rp_histogram_stream's
+  (`src/include/rp_query.hpp`): at bind `max_execution_time` did not stop it (229 s against a 1 s limit; 1.65 s at
+  init), and a prepared statement now reads the histogram as it is when it executes.
