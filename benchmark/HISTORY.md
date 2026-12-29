@@ -14,7 +14,7 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
-## 2026-12-29: rp_density_scan reads the histogram once per query (this pull request)
+## 2026-12-29: rp_density_scan reads the histogram once per query ([#68](https://github.com/oluies/duckdb-rp/pull/68))
 
 `rp_density` gets `h` through a cross product that copies its leaves for every chunk of rows; #64 kept the cells
 out, not the leaves. `rp_density_scan((SELECT x FROM points), getvariable('h'))` is an in-out table function: `h`
