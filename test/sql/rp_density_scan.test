@@ -76,6 +76,25 @@ WHERE s.density IS DISTINCT FROM rp_density(getvariable('h2'), s.x);
 ----
 0
 
+# two scans chained, comparing two histograms: the second density is density_1; a repeated input name is renamed too
+query III
+SELECT id, density, density_1 FROM rp_density_scan((SELECT * FROM rp_density_scan((SELECT id, x FROM p WHERE id < 3),
+    getvariable('hv'))), getvariable('hv')) ORDER BY id;
+----
+0	4.0	4.0
+1	4.0	4.0
+2	0.0	0.0
+
+query I
+SELECT list(column_name) FROM (DESCRIBE SELECT * FROM rp_density_scan((SELECT a.id, b.id, a.x FROM p a JOIN p b USING (id) WHERE a.id < 2), getvariable('hv')));
+----
+[id, id_1, x, density]
+
+statement error
+SELECT * FROM rp_density_scan((SELECT * FROM p), getvariable('hv'), x := NULL);
+----
+x must not be NULL
+
 # errors: no such column, not DOUBLE[], the wrong dimension, a malformed histogram, a subquery for h
 statement error
 SELECT * FROM rp_density_scan((SELECT * FROM p), getvariable('hv'), x := 'nope');

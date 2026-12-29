@@ -64,3 +64,29 @@ object Sql:
   /** Everything a run executes, as the page shows it. */
   def script(s: Settings): String =
     Seq(points(s), histogram(s), shown(s), leaves, path(s)).mkString("", ";\n", ";")
+
+/** "Scoring rows": the density of many rows under one histogram, by rp_density through a join and by
+  * rp_density_scan with the histogram in a variable. The rows come from the same data set, at indices past the
+  * training points', so they are new points from the same distribution.
+  */
+object Scoring:
+  val Offset = 1000000000L
+
+  def rows(s: Settings, m: Int): String =
+    s"CREATE OR REPLACE TABLE score AS SELECT i - $Offset AS id, ${s.dataset.point} AS x " +
+      s"FROM range($Offset, ${Offset + m}) r(i)"
+
+  /** The histogram scored against: "hist" (the threshold tree) or "shown" (the one drawn). */
+  def joined(table: String): String =
+    s"SELECT count(*) AS rows, sum(rp_density(h, x)) AS total FROM score, $table"
+
+  def setVariable(table: String): String = s"SET VARIABLE rp_h = (SELECT h FROM $table)"
+
+  val scan: String =
+    "SELECT count(*) AS rows, sum(density) AS total FROM rp_density_scan((SELECT id, x FROM score), getvariable('rp_h'))"
+
+  /** The statements of a scoring run, as the page shows them. */
+  def script(s: Settings, m: Int, table: String): String =
+    Seq(rows(s, m), "-- rp_density: the histogram joined to the rows", joined(table),
+      "-- rp_density_scan: the histogram set once, the rows streamed through", setVariable(table), scan)
+      .map(q => if q.startsWith("--") then q else q + ";").mkString("\n")

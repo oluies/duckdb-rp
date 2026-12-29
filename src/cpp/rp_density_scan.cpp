@@ -39,6 +39,33 @@ idx_t FindColumn(const vector<Identifier> &names, const string &want) {
 	throw BinderException("rp_density_scan: the input has no column \"%s\" (x := names the points' column)", want);
 }
 
+//! Unique output names: a repeated name, or `density` already in the input (two scans chained), gets _1, _2, ...
+//! as a FROM subquery's columns would; names that do not collide stay as they are.
+vector<Identifier> UniqueNames(const vector<Identifier> &in) {
+	vector<Identifier> out;
+	case_insensitive_set_t seen;
+	for (const auto &id : in) {
+		string name = id.GetIdentifierName();
+		for (idx_t k = 1; seen.count(name); k++) {
+			name = id.GetIdentifierName() + "_" + std::to_string(k);
+		}
+		seen.insert(name);
+		out.emplace_back(name);
+	}
+	return out;
+}
+
+string XName(TableFunctionBindInput &input) {
+	auto it = input.named_parameters.find("x");
+	if (it == input.named_parameters.end()) {
+		return "x";
+	}
+	if (it->second.IsNull()) {
+		throw BinderException("rp_density_scan: x must not be NULL");
+	}
+	return StringValue::Get(it->second);
+}
+
 //! Reads the histogram value once, only its tree (as rp_density), and indexes its leaves.
 void ReadHistogram(const Value &hv, ScanBind &bind) {
 	const auto type = HistogramLogicalType();
@@ -56,8 +83,7 @@ void ReadHistogram(const Value &hv, ScanBind &bind) {
 unique_ptr<FunctionData> Bind(ClientContext &, TableFunctionBindInput &input, vector<LogicalType> &return_types,
                               vector<Identifier> &names) {
 	auto bind = make_uniq<ScanBind>();
-	auto it = input.named_parameters.find("x");
-	const string x_name = it == input.named_parameters.end() ? "x" : StringValue::Get(it->second);
+	const string x_name = XName(input);
 	bind->x_col = FindColumn(input.input_table_names, x_name);
 	const auto &x_type = input.input_table_types[bind->x_col];
 	if (x_type.id() != LogicalTypeId::LIST || !ListType::GetChildType(x_type).IsNumeric()) {
@@ -69,9 +95,10 @@ unique_ptr<FunctionData> Bind(ClientContext &, TableFunctionBindInput &input, ve
 		ReadHistogram(hv, *bind);
 	}
 	return_types = input.input_table_types;
-	names = input.input_table_names;
 	return_types.push_back(LogicalType::DOUBLE);
-	names.emplace_back("density");
+	auto all = input.input_table_names;
+	all.emplace_back("density");
+	names = UniqueNames(all);
 	return std::move(bind);
 }
 

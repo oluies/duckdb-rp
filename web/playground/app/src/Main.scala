@@ -35,6 +35,11 @@ object Main:
   val shownLeaves = Var(Option.empty[Double])
   val summary = Var("")
   val script = Var("")
+  // Scoring rows
+  val scoreLog = Var(5.0)
+  val scoreOn = Var("hist")
+  val scoreResult = Var("")
+  val scoreScript = Var("")
   private var session: Option[DuckSession] = None
   private var canvas: Option[dom.HTMLCanvasElement] = None
 
@@ -88,6 +93,36 @@ object Main:
       case Failure(e) =>
         status.set(s"Error: ${e.getMessage}")
         busy.set(false)
+    }
+  }
+
+  def scoreRows: Int = math.round(math.pow(10, scoreLog.now())).toInt
+
+  private def timed[A](f: => Future[A]): Future[(A, Double)] =
+    val start = dom.window.performance.now()
+    f.map(a => (a, (dom.window.performance.now() - start) / 1000))
+
+  private def scoreWith(s: DuckSession, st: Settings, m: Int, table: String): Future[String] =
+    for
+      _ <- s.exec(Scoring.rows(st, m)).toFuture
+      (j, tJoin) <- timed(rows(s, Scoring.joined(table), identity))
+      (_, tVar) <- timed(s.exec(Scoring.setVariable(table)).toFuture)
+      (c, tScan) <- timed(rows(s, Scoring.scan, identity))
+    yield
+      val (a, b) = (Rows.num(j.head.total), Rows.num(c.head.total))
+      val same = math.abs(a - b) <= 1e-9 * math.max(1.0, math.abs(a))
+      f"${Rows.num(c.head.rows)}%.0f rows: rp_density $tJoin%.2f s; rp_density_scan ${tVar + tScan}%.2f s " +
+        f"(SET VARIABLE $tVar%.2f s, the scan $tScan%.2f s). Sums of the densities: $a%.6g and $b%.6g" +
+        (if same then ", the same." else ", which differ: please report this.")
+
+  def score(): Unit = session.foreach { s =>
+    val (st, m, table) = (settings, scoreRows, scoreOn.now())
+    busy.set(true)
+    scoreScript.set(Scoring.script(st, m, table))
+    scoreResult.set("Scoring ...")
+    scoreWith(s, st, m, table).onComplete {
+      case Success(r) => scoreResult.set(r); busy.set(false)
+      case Failure(e) => scoreResult.set(s"Error: ${e.getMessage}"); busy.set(false)
     }
   }
 
@@ -146,6 +181,38 @@ object Main:
       svg.text(svg.x := (ChartW / 2).toString, svg.y := (ChartH - 6).toString, svg.textAnchor := "middle",
         svg.fill := "var(--muted)", "leaves (log scale)"))
 
+  private def scoringPart: HtmlElement =
+    div(
+      h2("Scoring rows: rp_density or rp_density_scan"),
+      p("Scoring gives each row the density of the leaf it falls in, for example to flag rows in empty or sparse " +
+        "regions as unusual. There are two ways to do it, with the same results."),
+      p(code("rp_density(h, x)"), " is a scalar function, so the query joins the one-row histogram to the rows. " +
+        "DuckDB's join copies that row again for every chunk of 2,048 rows. rp_density reads only the fields it " +
+        "needs, which keeps the cells out of the copy, but the leaves are copied every time."),
+      p(code("rp_density_scan((SELECT ... FROM rows), getvariable('h'))"), " is a table function. The rows " +
+        "arrive as a table, and the histogram as a value set before the query runs (", code("SET VARIABLE"),
+        "), so its tree is read and indexed once. The rows stream through and come out with a ", code("density"),
+        " column added. A scalar subquery cannot take the variable's place: DuckDB allows one subquery per " +
+        "table function, and the rows are it."),
+      p("Use rp_density for a few rows or a small histogram, and rp_density_scan for many rows against a " +
+        "histogram of many leaves. On a desktop, 10⁷ rows against 1.4 million leaves took 14 to 16 s with " +
+        "rp_density and 4 s with rp_density_scan. The histograms here are small, so the gap is small too: with " +
+        "n = 10⁵, D = 40 and threshold 1, 10⁶ rows against the threshold tree's 10⁵ leaves took 1.9 s and " +
+        "1.3 s in Safari. Times in a browser vary from run to run, so score a few times. The variable holds the " +
+        "whole histogram, cells included, so for a large one build it with ", code("keep_cells := false"),
+        " or rp_select it first."),
+      div(cls := "settings",
+        fieldSet(legend("Scoring"),
+          slider(scoreLog.signal.map(v => f"Rows to score: ${math.round(math.pow(10, v))}%,d"), 3, 6, 0.1,
+            scoreLog.now(), scoreLog.set),
+          choice("Histogram", scoreOn, Seq("hist" -> "the threshold tree", "shown" -> "the one drawn")))),
+      div(cls := "actions",
+        button(typ := "button", cls := "primary", disabled <-- ready.signal.combineWith(busy.signal).map((r, b) => !r || b),
+          "Score rows", onClick --> (_ => score()))),
+      p(cls := "result", child.text <-- scoreResult.signal),
+      pre(cls("empty") <-- scoreScript.signal.map(_.isEmpty), child.text <-- scoreScript.signal),
+    )
+
   def app: HtmlElement =
     div(
       p(cls := "status", role := "status", child.text <-- status.signal),
@@ -167,6 +234,7 @@ object Main:
       h2("The SQL"),
       p("Everything above is these statements, run by DuckDB-WASM with the rp extension:"),
       pre(cls("empty") <-- script.signal.map(_.isEmpty), child.text <-- script.signal),
+      scoringPart,
     )
 
   def start(): Unit =
