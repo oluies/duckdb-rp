@@ -306,22 +306,34 @@ size_t SelectStep(const std::vector<PathStep> &path, SelectMethod method) {
 
 Histogram SelectHistogram(const Histogram &h, SelectMethod method, double tau, const Interrupted &interrupted) {
 	CheckTau(tau);
-	// pass 1: the best step, without keeping the path (it can have as many steps as the tree has nodes)
-	Coarsener scan(h, tau);
-	PathStep best = scan.Current(0, Label::Root());
-	for (int64_t step = 1; !scan.Done(); step++) {
-		CheckInterrupt(interrupted, size_t(step));
-		scan.MergeNext();
-		const PathStep s = scan.Current(step, Label::Root());
-		best = Better(s, best, method) ? s : best;
-	}
+	Histogram out = h;
+	PathStep best {};
+	{
+		// pass 1: the best step, without keeping the path (it can have as many steps as the tree has nodes)
+		Coarsener scan(h, tau);
+		best = scan.Current(0, Label::Root());
+		int64_t last = 0;
+		for (int64_t step = 1; !scan.Done(); step++) {
+			CheckInterrupt(interrupted, size_t(step));
+			scan.MergeNext();
+			const PathStep s = scan.Current(step, Label::Root());
+			best = Better(s, best, method) ? s : best;
+			last = step;
+		}
+		if (best.step == 0) {
+			return out; // the histogram as it is
+		}
+		if (best.step == last) {
+			out.leaves = scan.Leaves(); // pass 1 ended in the best state: no replay
+			return out;
+		}
+	} // pass 1's tables are freed before pass 2 builds its own
 	// pass 2: the same merges again, up to it (the order is deterministic)
 	Coarsener replay(h, tau);
 	for (int64_t step = 0; step < best.step; step++) {
 		CheckInterrupt(interrupted, size_t(step));
 		replay.MergeNext();
 	}
-	Histogram out = h;
 	out.leaves = replay.Leaves();
 	return out;
 }
