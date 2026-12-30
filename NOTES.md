@@ -796,7 +796,11 @@ the box and the depth chosen by the user. Under C the estimate is the histogram'
    exactly (`frexp`, no floating `log2`), for a two-step SQL recipe: `min`/`max`, then `rp_histogram` with that
    box, `D := unit_depth + ceil(c log2 n)` and `threshold := ceil(n^alpha)`.
 2. Arm C as a documented recipe first (the map in SQL, and the Jacobian on `rp_density`'s output); a named
-   `transform` option only if the recipe proves awkward.
+   `transform` option only if the recipe proves awkward. **Done (2026-12-30):** `website/docs/explained.md`
+   Section 14 and the explained notebook's Section 14, which adds arm C to the Cauchy comparison with its exact
+   L1 error in t (where `g(t) = 1 / (pi ((1 - |t|)^2 + t^2))`, two peaks, so up to two crossings per side):
+   0.169, 0.091, 0.054 at n = 10^3, 10^4, 10^5, below arm A's 0.191, 0.104, 0.062, at depth 11 to 18 against 22
+   to 35.
 3. Later: `root := 'hull'` on `rp_histogram_stream`, which already runs its query and can make both passes; labels
    past depth 127 for arm A.
 
