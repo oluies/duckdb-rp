@@ -152,7 +152,9 @@ rp::Histogram SelectMde(ExpressionState &state, const rp::Histogram &h, const rp
 			return context.IsInterrupted();
 		};
 		const auto path = rp::CoarseningPath(h, tau, interrupted);
-		return rp::CoarsenTo(h, path, rp::SelectMde(h, path, v, k, interrupted).step);
+		rp::Histogram out = h; // the chosen state, its replay interruptible as well
+		out.leaves = rp::LeavesAt(h, path, {rp::SelectMde(h, path, v, k, interrupted).step}, interrupted)[0];
+		return out;
 	} catch (const rp::InterruptedError &) {
 		throw InterruptException();
 	} catch (const rp::Error &e) {

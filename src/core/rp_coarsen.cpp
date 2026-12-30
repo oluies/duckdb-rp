@@ -340,7 +340,7 @@ Histogram SelectHistogram(const Histogram &h, SelectMethod method, double tau, c
 }
 
 std::vector<std::vector<Leaf>> LeavesAt(const Histogram &h, const std::vector<PathStep> &path,
-                                        const std::vector<size_t> &steps) {
+                                        const std::vector<size_t> &steps, const Interrupted &interrupted) {
 	std::vector<size_t> order(steps.size());
 	for (size_t i = 0; i < order.size(); i++) {
 		order[i] = i;
@@ -351,6 +351,7 @@ std::vector<std::vector<Leaf>> LeavesAt(const Histogram &h, const std::vector<Pa
 	size_t done = 0; // merges replayed so far
 	for (size_t i : order) {
 		for (; done < steps[i] && done + 1 < path.size(); done++) {
+			CheckInterrupt(interrupted, done + 1);
 			c.Merge(path[done + 1].merged);
 		}
 		out[i] = c.Leaves();

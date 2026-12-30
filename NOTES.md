@@ -867,18 +867,21 @@ histogram at bind. Keep `rp_density` (the macro) as the default either way.
 `rp_select` chooses a state on the coarsening path by LOO-CV or penalised likelihood. The paper's own method, and
 the one SparkDensityTree certifies, is the L1 minimum distance estimate: score candidate states against held-out
 validation points over the Yatracos class (the sets where two candidates' densities differ) and keep the best.
-rp runs it today only in Python, inside `notebooks/sparkdensitytree_examples.py` (`mde_step`, `get_mde`), where it
-reproduces the published `getMDE` choices; SQL users cannot call it.
+Before algorithm 1 below was built, rp ran it only in Python, inside `notebooks/sparkdensitytree_examples.py`
+(`mde_step`, `get_mde`); that port is now the acceptance check for `rp_select(method := 'mde')`. How either
+compares with the published runs is a statistical question, in the README's tables (uniform-mde at 10^8 points:
+6 leaves published against 2 for d = 1).
 
 **Two algorithms upstream.**
 
 1. `getMDE` (the published SparkDensityTree and its examples; the notebook's port): from the finest state, take
    `k` states spaced along the path, score them, and zoom in around the best until the best and the next finer
    candidate differ by at most `k / 2` leaves. Each round scores `k` states over the atoms of their common
-   refinement, `O(k^2 · atoms)`. Heuristic in its stopping rule; matches the published examples.
+   refinement, `O(k^3 · atoms)` (k^2 pairs, k integrals each). Heuristic in its stopping rule.
 2. v0.2.0's gap search (`l1mde/refined/Selection.scala`, `search`; `Backtrack.scala`): states indexed by steps
-   along the path P (or P_c, chains merged at once), spaced by arc length in L1 units; a gap is split while its
-   arc exceeds `max(xi · low_J, eps0)`, with `low_J` from the two end scores and a deviation bound `Dbar` fixed
+   along the path P (or P_c, chains merged at once), spaced by arc length in L1 units; a gap is split while half
+   its arc exceeds `max(xi · low_J, eps0)` (`splitsExact`), with `low_J = Delta_u + Delta_u' - 2 Dbar - arc_J / 2`
+   from the two end scores and a deviation bound `Dbar` fixed
    from `|P|` and the number of validation points before they are read (`P(E^c) <= 2 |P|^2 exp(-2 n' Dbar^2)`,
    `delta = 1/20`). Scores and the settling test are exact (BigInt), and an optional floor
    `f_e = (1 - e) f + e · uniform` keeps every density positive. It is what the book proves; ProveDog has no test
@@ -898,10 +901,12 @@ at `k = 1`).
 1. Algorithm 1 first, in the core (`src/core/rp_coarsen.cpp`): the path's merges are already computed by
    `CoarseningPath`, so a candidate state is `CoarsenTo(h, path, step)`; atoms are the common refinement of the
    candidates' leaves (one merge walk over the sorted labels, as `rp_l1_distance` does); validation cells map to
-   atoms by binary search on the labels. Check: the notebook's MDE steps and L1 errors, now computed in SQL, must
-   equal the Python's on the examples (`make examples`), and those equal the published `getMDE` results.
+   atoms by binary search on the labels. Acceptance check: the notebook's Python port and `rp_select` choose the
+   same state on every example (`make examples`); the published runs are compared statistically, not for
+   equality.
 2. Algorithm 2 after, as `method := 'mde_exact'` or a `refined := true` option, checked against v0.2.0's
-   `SelectionExactSpec`/`MDETests` cases run through the Scala code; floors (`floor := e`) with it.
+   `SelectionSpec` (the search against brute force) and `SelectionExactSpec` (`Dbar` and the settling test) run
+   through the Scala code (`MDETests` tests algorithm 1); floors (`floor := e`) with it.
 
 Not decided: whether algorithm 2 should replace 1 as `'mde'` once both exist (1 is what the published results
 used; 2 is what the book proves), and whether the validation histogram should instead be a second table of points

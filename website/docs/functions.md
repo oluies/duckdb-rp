@@ -149,9 +149,14 @@ histogram (step 0) to the root. Each step merges the cherry of least priority. `
 `loocv_score` (`'loocv'`), the greatest `loglik - penalty` (`'penalised'`), or the minimum distance estimate
 (`'mde'`). It keeps the cells, if `h` has them.
 
-`'mde'` is the paper's own method, SparkDensityTree's `getMDE`: it scores `k` states spaced along the path against
-held-out validation points, over the Yatracos sets where two of them differ, keeps the best, and zooms in around
-it until the best and the next finer candidate are at most `k / 2` leaves apart. The validation points come as a
+`'mde'` is the paper's own method, SparkDensityTree's `getMDE`: it scores `k` states against held-out validation
+points, over the Yatracos sets where two of them differ, keeps the best (the coarsest on ties), and zooms in until
+the best and the next finer candidate are at most `k / 2` leaves apart. If they still differ by more than one leaf,
+a last round scores up to `2 · difference + 1` states one merge apart, from the next finer candidate on, past the
+best to coarser states, and returns the best of those. As in getMDE, the states are spaced in merges by a count of
+leaves: the first round covers the first `n_leaves - 1` merges from the finest state, which reaches the root only
+when no merge moves a lone leaf up, so on a sparse tree (many such merges) the coarse states near the root are
+never scored and a much finer state can come back than the path's best. The validation points come as a
 histogram on `h`'s root box and depth D, with its cells (the default `keep_cells := true`; its threshold does not
 matter), and points outside the box count in the empirical measure's total:
 
@@ -162,8 +167,9 @@ SELECT rp_select(t.h, method := 'mde', validation := v.h) AS h FROM train t, val
 ```
 
 `k` must be at least 4 (getMDE does not end for `k <= 3`, CHANGES-2026 of SparkDensityTree) and at most the
-number of leaves of `h`. It picks the same states as the examples notebook's Python port of `getMDE`, which
-reproduces the published results.
+number of leaves of `h`. It picks the same states as the examples notebook's Python port of `getMDE` (checked
+in every example); how those compare with the published runs is in the README's tables. It stops on an
+interrupt at any stage.
 
 ## rp_l1_distance, rp_l1_parts
 

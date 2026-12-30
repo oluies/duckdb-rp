@@ -56,8 +56,9 @@ def _(mo):
     4. **minimum distance estimate**: a Scheffé tournament on held-out validation data over histograms along the
        path from the finest tree to the root (`getMDE`).
 
-    rp does stages 1 to 3. It has no MDE (its `rp_select` uses LOO-CV or a penalised likelihood), so stage 4 is
-    done here in Python and SQL, following `MinimumDistanceEstimation.scala` step by step. Below, each
+    rp does stages 1 to 4: stage 4 is `rp_select(h, method := 'mde', validation := ...)`. The notebook also
+    runs its own Python and SQL port of it, following `MinimumDistanceEstimation.scala` step by step, for the
+    trace below and as an independent check: each example asserts both choose the same state. Below, each
     example runs with the notebook's parameters, and its results sit next to the ones printed in the exported
     notebook. The random draws differ (Spark's generator against numpy's), so leaf counts can agree only
     statistically.
@@ -314,14 +315,14 @@ def _(dataclass, heapq, math, np, pa, time):
         """)
         rows = con.execute("""
             WITH rem AS (
-                SELECT f.label, f.volume - coalesce(sum(c.volume), 0) AS vol
+                SELECT f.label, f.volume - coalesce(sum(c.volume), 0) AS vol, f.volume AS own
                 FROM fam f LEFT JOIN par p ON p.parent = f.label LEFT JOIN fam c ON c.label = p.label
                 GROUP BY f.label, f.volume),
             dens AS (
                 SELECT anc.label, list(c.density ORDER BY c.t) AS ds, list(c.t ORDER BY c.t) AS ts
                 FROM anc JOIN cand c ON c.label = anc.a GROUP BY anc.label)
             SELECT r.label, r.vol, d.ts, d.ds FROM rem r JOIN dens d USING (label)
-            WHERE r.vol > 1e-14 * (SELECT max(volume) FROM fam)
+            WHERE r.vol > 1e-14 * r.own
         """).fetchall()
         dens = np.zeros((len(rows), k))
         for a, (_, _, ts, ds) in enumerate(rows):

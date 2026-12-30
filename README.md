@@ -82,8 +82,9 @@ it, [rendered](https://oluies.github.io/duckdb-rp/provenance/)).
 `sparkdensitytree_examples.py` runs the [SparkDensityTree-examples](https://github.com/lamastex/SparkDensityTree-examples/tree/main/notebooks)
 notebooks on rp with their settings and puts the results they printed next to rp's (`make examples`, about 3
 minutes at 10⁷ points per example; `RP_EXAMPLES_N=1000000` runs a smaller version). Those notebooks choose the
-final histogram by minimum distance estimate (MDE, the reference's `getMDE`), which rp does not have, so the
-notebook implements it in SQL and Python over the coarsening path of rp's finest histogram. rp's LOO-CV
+final histogram by minimum distance estimate (MDE, the reference's `getMDE`). rp has it as
+`rp_select(h, method := 'mde', validation := ...)`; the notebook keeps its own SQL and Python port as an
+independent check (it asserts both choose the same state) and for the step-by-step trace. rp's LOO-CV
 `rp_select` runs next to it. Their pictures, a 1D histogram and four slices of a 10D estimate, are shown beside
 the same pictures of rp's estimates.
 

@@ -823,6 +823,36 @@ void TestMde() {
 	}
 	CHECK(deltas_same);
 	CHECK(choice_same);
+	{
+		// review 3441: leaves 47 or more levels below the shallowest are real atoms, not rounding remainders. A
+		// cluster at depth about 56 and an outlier in a shallow leaf (1-D, D = 60): every candidate's density must
+		// integrate over the atoms to its integral over its own leaves (the share of the points in the box)
+		double lo1[1] = {0}, hi1[1] = {1};
+		Paving deep = Paving::Make(lo1, hi1, 1, 60);
+		rp::CellCounts tc, vc;
+		double y, w1[2];
+		Label l1;
+		for (int i = 0; i < 64; i++) {
+			y = std::ldexp(double(i), -56);
+			rp::CellOf(deep, &y, w1, &l1);
+			tc.Add(l1);
+			vc.Add(l1);
+		}
+		y = 0.9;
+		rp::CellOf(deep, &y, w1, &l1);
+		tc.Add(l1);
+		rp::Validation dv;
+		dv.cells = vc.Sorted();
+		dv.n = 64;
+		auto dh = rp::MakeHistogram(deep, P(Priority::SEB, 1), tc.Sorted(), 0);
+		const auto dpath = rp::CoarseningPath(dh, 1.0);
+		const std::vector<size_t> dsteps {dpath.size() - 1, dpath.size() / 2, 0};
+		bool mass_kept = true;
+		for (double m : rp::MdeAtomIntegrals(dh, dpath, dsteps, dv)) {
+			mass_kept = mass_kept && std::fabs(m - 1.0) < 1e-9;
+		}
+		CHECK(mass_kept);
+	}
 	CHECK(chosen_between > 0); // the mixtures pick a state strictly inside the path
 	// input checks (CHANGES-2026 fix 2), and no validation points
 	double lo[1] = {0}, hi[1] = {1};
