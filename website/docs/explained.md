@@ -287,17 +287,32 @@ For data with heavy tails no hand-chosen box works: a small box drops the tail, 
 wide that a fixed depth leaves the centre in a few large cells. SparkDensityTree v0.2.0 builds the root box from the
 data's hull with power-of-two sides (`rp_root_box`), so every midpoint below it is an exact double, and counts the
 depth from the unit scale, $D = L + \lceil \log_2 n \rceil$ with $L$ = `unit_depth`. The notebook fits samples of
-the standard Cauchy density, which has no mean, three ways with the count limit $\lceil \sqrt n \rceil$, and gives
-each histogram's exact $L_1$ error against the true density:
+the standard Cauchy density, which has no mean, four ways with the count limit $\lceil \sqrt n \rceil$, and gives
+each estimate's exact $L_1$ error against the true density:
 
-| $n$ | fixed box $[-10, 10)$, $D$ = 20 | *arm B*: hull box, depth from the root | *arm A*: hull box, depth from the unit scale |
-|---|---|---|---|
-| 1,000 | 0.210 | 0.680 | **0.191** |
-| 10,000 | 0.153 | 0.375 | **0.104** |
-| 100,000 | 0.115 | 0.366 | **0.062** |
+| $n$ | fixed box $[-10, 10)$, $D$ = 20 | *arm B*: hull box, depth from the root | *arm A*: hull box, depth from the unit scale | *arm C*: $x/(1+\vert x\vert)$ onto $[-1, 1)$ |
+|---|---|---|---|---|
+| 1,000 | 0.210 | 0.680 | 0.191 ($D$ = 22) | **0.169** ($D$ = 11) |
+| 10,000 | 0.153 | 0.375 | 0.104 ($D$ = 29) | **0.091** ($D$ = 15) |
+| 100,000 | 0.115 | 0.366 | 0.062 ($D$ = 35) | **0.054** ($D$ = 18) |
 
-Arm A's error keeps falling as $n$ grows. Arm B stalls near 0.37. The fixed box can never pass 0.063, the mass of
-the density outside it, and arm A is below that at $n$ = 100,000. The notebook plots the three histograms against the
+Arms A and C keep improving as $n$ grows; arm B stalls near 0.37. The fixed box can never pass 0.063, the mass of
+the density outside it, and arms A and C are below that at $n$ = 100,000.
+
+**Arm C** needs no hull, no second pass and no new function: map each coordinate by $t(x) = x / (1 + |x|)$ onto
+$[-1, 1)$, build the histogram there at depth $d + \lceil c \log_2 n \rceil$ (the box $[-1, 1)^d$ has unit depth
+$d$), and map its density back with the Jacobian, $\hat f(x) = h(t(x)) \prod_j (1 + |x_j|)^{-2}$. Its depth stays
+small (18 above, against arm A's 35), well inside rp's limit of 127. In SQL, for one coordinate and
+$n$ = 100,000 ($D$ = 1 + 17, the count limit 317):
+
+```sql
+CREATE TABLE hc AS SELECT rp_histogram([x / (1 + abs(x))], [-1.0], [1.0], 18, threshold := 317) AS h FROM pts;
+SELECT x, rp_density(h, [x / (1 + abs(x))]) / pow(1 + abs(x), 2) AS density FROM pts, hc;
+```
+
+(In $d$ dimensions, map every coordinate and divide by the product of the $(1 + |x_j|)^2$.) The $L_1$ error is the
+same on either side of the map, $\int |\hat f - f| \, dx = \int_{-1}^{1} |h - g| \, dt$ with $g$ the density of
+$t(X)$, which is how the notebook computes it exactly. The notebook plots the three histograms against the
 density on a log scale, and the errors against $n$. NOTES.md, Section 18, has the design.
 
 ## 15. Dependence beyond correlation
