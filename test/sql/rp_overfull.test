@@ -1,0 +1,39 @@
+# name: test/sql/rp_overfull.test
+# description: rp_overfull(h): the leaves at depth D that the split rule would still split
+# group: [sql]
+
+require rp
+
+# three points in [0, 1/8): at D = 3 their leaf holds 3 > threshold 1, but cannot split further
+query I
+SELECT rp_overfull(rp_histogram([x], [0.0], [1.0], 3, threshold := 1)) FROM (VALUES (0.01), (0.02), (0.03), (0.9)) v(x);
+----
+1
+
+# deep enough, or a threshold the leaf meets: none
+query II
+SELECT rp_overfull(rp_histogram([x], [0.0], [1.0], 10, threshold := 1)),
+       rp_overfull(rp_histogram([x], [0.0], [1.0], 3, threshold := 3))
+FROM (VALUES (0.01), (0.02), (0.03), (0.9)) v(x);
+----
+0	0
+
+# SPC: a leaf holding more than half the points splits whatever its priority, so equal points stay over-full at D
+query I
+SELECT rp_overfull(rp_histogram([0.5], [0.0], [1.0], 4, priority := 'spc')) FROM range(10);
+----
+1
+
+# 2-D, many points per depth-D cell: every such leaf is counted
+query I
+SELECT rp_overfull(rp_histogram([(i % 4) / 4.0, (i % 4) / 4.0], [0.0, 0.0], [1.0, 1.0], 4, threshold := 5)) FROM range(100) r(i);
+----
+4
+
+# NULL
+query I
+SELECT rp_overfull(NULL::STRUCT(dim INTEGER, max_depth INTEGER, lo DOUBLE[], hi DOUBLE[], priority VARCHAR,
+       threshold DOUBLE, n BIGINT, n_skipped BIGINT, cells STRUCT(label UHUGEINT, count BIGINT)[],
+       leaves STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[])) IS NULL;
+----
+true

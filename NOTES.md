@@ -382,7 +382,8 @@ What changed relative to the original reference:
    tree as splitting top-down while `count > countLimit` (SEB). This validates our design.
    `getCountLimit` raises the limit to the largest depth-D cell count if that exceeds it ("the user
    should be able to continue on anyway"). We keep over-full depth-D cells as leaves instead, which
-   yields the same tree for every cell above depth D.
+   yields the same tree for every cell above depth D. v0.2.0 throws instead (CHANGES-2026, fix 6); rp
+   still keeps them, and `rp_overfull(h)` (a scalar macro, 2026-12-30) counts them, so a caller can tell.
 4. **SPC is gone from the production path.** Only SEB (count limit) is used.
 5. **Model selection is MDE.** `getMDE` (MinimumDistanceEstimation.scala:575) is a minimum-distance
    (Scheffé tournament) estimate over histograms along the coarsening path, scored on a held-out

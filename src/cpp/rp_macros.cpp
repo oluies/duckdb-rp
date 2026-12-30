@@ -24,6 +24,12 @@ static const DefaultMacro RP_SCALAR_MACROS[] = {
      "(h, x) AS rp_density_tree({'dim': h.dim, 'max_depth': h.max_depth, 'lo': h.lo, 'hi': h.hi, "
      "'priority': h.priority, 'threshold': h.threshold, 'n': h.n, 'n_skipped': h.n_skipped, "
      "'cells': NULL::STRUCT(label UHUGEINT, count BIGINT)[], 'leaves': h.leaves}, x)"},
+    // the leaves at depth D that the split rule would still split, had the depth allowed it: rp keeps them as
+    // leaves without a word, where SparkDensityTree v0.2.0 throws (its CHANGES-2026, fix 6; NOTES.md, Section 15)
+    {DEFAULT_SCHEMA, "rp_overfull",
+     "(h) AS len([l FOR l IN h.leaves IF l.depth = h.max_depth AND CASE h.priority WHEN 'seb' THEN "
+     "l.count > h.threshold ELSE l.count > h.n - l.count OR (1 - l.count / h.n) * pow(2, -l.depth) > h.threshold "
+     "END])"},
     {nullptr, nullptr, nullptr}};
 
 static const DefaultTableMacro RP_TABLE_MACROS[] = {
