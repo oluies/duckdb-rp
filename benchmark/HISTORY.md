@@ -14,6 +14,27 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2026-12-30: rp_select(method := 'mde') builds its atoms by a sweep, not hash lookups (this pull request)
+
+getMDE's rounds were dominated by building the atoms of the candidates' leaves (72% of the samples): every
+family node walked its ancestors with a hash lookup at each level to find its parent and each candidate's leaf
+above it, and every validation cell did the same to find its atom. The candidates' leaves are already sorted
+left to right, so they are now merged in tree order (a k-way merge), and one sweep with a stack of open
+ancestors gives each node's parent, its densities (inherited from the parent, then its own) and its remaining
+volume; the sorted validation cells are walked with the family the same way. Same choice: the core tests (the
+brute force over every depth-D cell, the deep-cluster mass check) and the examples notebook's agreement with
+its Python port. The 2-D mixture file, 3/4 of the 10^7 points for training (D = 40, `threshold := 10`, 1,080,806
+leaves) and 1/4 for validation (2,497,110 cells), two runs each, interleaved, load average about 6:
+
+| `rp_select(h, method := 'mde', validation := v)`, picks 11,193 leaves | before | after |
+|---|---|---|
+| time | 22.78-23.66 s | 7.64-8.08 s |
+| peak RSS | 1,607-1,909 MiB | 1,831-1,911 MiB |
+
+What is left (sampled): the pair passes of the scores (`Deltas`), sorting each candidate's leaves when the replay
+snapshots them, and the replay and path themselves, as for the other methods. For comparison, LOO-CV
+(`rp_select(h)`) on the same histogram took 4.5-4.7 s and the path 3.2-4.0 s, at load average about 35.
+
 ## 2026-12-29: rp_select skips its replay at either end of the path ([#69](https://github.com/oluies/duckdb-rp/pull/69))
 
 `rp_select` makes two passes: the first finds the best step on the whole coarsening path, the second replays the

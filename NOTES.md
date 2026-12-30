@@ -923,3 +923,7 @@ used; 2 is what the book proves), and whether the validation histogram should in
   now also runs `rp_select(method := 'mde')` and asserts its leaves equal the Python's, in every example
   (`RP_EXAMPLES_N=1000000 make examples`: passed). `test/sql/rp_select_mde.test`: the result, NULLs and errors.
 - Input checks: `k >= 4`, at least `k` leaves, validation points present, the same box and D, cells kept.
+- The atoms are built by sweeps, not hash lookups (2026-12-30): the candidates' leaves k-way merged in tree order
+  (by leftmost depth-D cell, then ancestor first), a stack of open ancestors giving each node's parent, inherited
+  densities and remaining volume, and the sorted validation cells walked with it. 1.08M leaves, 2.5M validation
+  cells: 22.8-23.7 s to 7.6-8.1 s (benchmark/HISTORY.md).
