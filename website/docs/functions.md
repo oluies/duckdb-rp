@@ -71,6 +71,11 @@ with `n = 0`, no cells and no leaves, which keeps `n_skipped`, so merges count e
 merging need the cells. Use it when there are many distinct cells and you will not merge: at 10⁸ cells the peak
 memory of the aggregate fell from 12.5 GB to 8.4 GB.
 
+At depth D a leaf can hold more points than the rule allows, because it cannot be split further: rp keeps it as a
+leaf, where SparkDensityTree v0.2.0 stops with an error (its CHANGES-2026, fix 6). `rp_overfull(h) -> BIGINT`
+counts such leaves: those at depth D with count > `threshold` (SEB), or count > n/2 or priority > `threshold`
+(SPC). If it is not 0, a larger D would split them; the histogram is still a valid estimate.
+
 ## rp_histogram_stream
 
 `rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ..., keep_cells := ...) -> TABLE(h)`: the

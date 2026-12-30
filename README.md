@@ -27,6 +27,7 @@ rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ...,     -- 
 rp_density(h, x DOUBLE[]) -> DOUBLE
 rp_density_scan((SELECT ... FROM points), 'SELECT h FROM hist', x := 'x')    -- the rows and their density, h read once
 rp_leaves(h) -> TABLE(label, depth, count, volume, density)
+rp_overfull(h) -> BIGINT                                                      -- leaves at depth D the rule would still split
 rp_coarsening_path(h, tau := 1.0) -> TABLE(step, n_leaves, loglik, penalty, loocv_score)
 rp_select(h, method := 'loocv' | 'penalised' | 'mde', tau := 1.0,           -- 'mde': validation := a histogram
           validation := NULL, k := 10) -> histogram STRUCT                     -- of held-out points (getMDE)
