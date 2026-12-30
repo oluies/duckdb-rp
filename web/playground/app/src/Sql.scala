@@ -40,10 +40,25 @@ object Sql:
     s"CREATE OR REPLACE TABLE hist AS SELECT rp_histogram(x, $Box, ${s.depth}, " +
       s"priority := '${s.priority}', threshold := ${number(s.threshold)}) AS h FROM pts"
 
+  /** For 'mde': held-out validation points, n/2 new ones from the same data set (indices past the training
+    * points'), and their histogram on the same box and depth, which rp_select reads the validation counts from.
+    */
+  val ValOffset = 2000000000L
+
+  def validation(s: Settings): Seq[String] = Seq(
+    s"CREATE OR REPLACE TABLE val AS SELECT ${s.dataset.point} AS x FROM range($ValOffset, ${ValOffset + s.n / 2}) r(i)",
+    s"CREATE OR REPLACE TABLE vhist AS SELECT rp_histogram(x, $Box, ${s.depth}, " +
+      s"priority := '${s.priority}', threshold := ${number(s.threshold)}) AS h FROM val")
+
   /** The histogram drawn: the threshold tree, or the state rp_select picks on its coarsening path. */
-  def shown(s: Settings): String =
-    if s.method == "none" then "CREATE OR REPLACE TABLE shown AS SELECT h FROM hist"
-    else s"CREATE OR REPLACE TABLE shown AS SELECT rp_select(h, method := '${s.method}', tau := ${number(s.tau)}) AS h FROM hist"
+  def shown(s: Settings): String = s.method match
+    case "none" => "CREATE OR REPLACE TABLE shown AS SELECT h FROM hist"
+    case "mde" =>
+      "CREATE OR REPLACE TABLE shown AS SELECT rp_select(h, method := 'mde', validation := (SELECT h FROM vhist)) AS h FROM hist"
+    case m => s"CREATE OR REPLACE TABLE shown AS SELECT rp_select(h, method := '$m', tau := ${number(s.tau)}) AS h FROM hist"
+
+  /** The statements that build the drawn histogram: the validation points first for 'mde'. */
+  def selection(s: Settings): Seq[String] = (if s.method == "mde" then validation(s) else Nil) :+ shown(s)
 
   val leaves: String =
     "SELECT label::VARCHAR AS label, depth, count, volume, density FROM rp_leaves((SELECT h FROM shown))"
@@ -57,13 +72,13 @@ object Sql:
 
   val summary: String =
     "SELECT h.n AS n, h.n_skipped AS skipped, len(h.cells) AS cells, len(h.leaves) AS leaves, " +
-      "(SELECT len(h.leaves) FROM shown) AS shown FROM hist"
+      "(SELECT len(h.leaves) FROM shown) AS shown, len(rp_select(h).leaves) AS loocv FROM hist"
 
   val pointsXY: String = "SELECT x[1] AS x, x[2] AS y FROM pts"
 
   /** Everything a run executes, as the page shows it. */
   def script(s: Settings): String =
-    Seq(points(s), histogram(s), shown(s), leaves, path(s)).mkString("", ";\n", ";")
+    (Seq(points(s), histogram(s)) ++ selection(s) ++ Seq(leaves, path(s))).mkString("", ";\n", ";")
 
 /** "Scoring rows": the density of many rows under one histogram, by rp_density through a join and by
   * rp_density_scan with the histogram in a variable. The rows come from the same data set, at indices past the

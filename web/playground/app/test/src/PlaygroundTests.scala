@@ -56,6 +56,11 @@ object PlaygroundTests extends TestSuite:
       assert(Sql.histogram(s.copy(priority = "seb", threshold = 10)).contains("threshold := 10.0"))
       assert(Sql.points(s).contains("FROM range(1000) r(i)"))
       assert(Sql.script(s).split(";\n").length == 5)
+      val m = s.copy(method = "mde")
+      assert(Sql.selection(m).length == 3 && Sql.selection(s).length == 1)
+      assert(Sql.selection(m).head.contains(s"FROM range(${Sql.ValOffset}, ${Sql.ValOffset + 500}) r(i)"))
+      assert(Sql.shown(m).contains("rp_select(h, method := 'mde', validation := (SELECT h FROM vhist))"))
+      assert(Sql.script(m).split(";\n").length == 7)
     }
 
     test("scoring SQL: rp_density through a join, rp_density_scan with a variable") {
