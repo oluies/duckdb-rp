@@ -14,7 +14,7 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
-## 2026-12-30: rp_select(method := 'mde') builds its atoms by a sweep, not hash lookups (this pull request)
+## 2026-12-30: rp_select(method := 'mde') builds its atoms by a sweep, not hash lookups ([#73](https://github.com/oluies/duckdb-rp/pull/73))
 
 getMDE's rounds were dominated by building the atoms of the candidates' leaves (72% of the samples): every
 family node walked its ancestors with a hash lookup at each level to find its parent and each candidate's leaf
