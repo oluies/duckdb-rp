@@ -68,7 +68,7 @@ object Main:
     for
       _ <- s.exec(Sql.points(st)).toFuture
       _ <- s.exec(Sql.histogram(st)).toFuture
-      _ <- s.exec(Sql.shown(st)).toFuture
+      _ <- Sql.selection(st).foldLeft(Future.unit)((f, q) => f.flatMap(_ => s.exec(q).toFuture))
       ls <- rows(s, Sql.leaves, Rows.leaf)
       ps <- rows(s, Sql.path(st), Rows.pathPoint)
       xy <- rows(s, Sql.pointsXY, r => (Rows.num(r.x), Rows.num(r.y)))
@@ -81,7 +81,8 @@ object Main:
       shownLeaves.set(Some(Rows.num(r.shown)))
       summary.set(f"n = ${Rows.num(r.n)}%.0f in the unit square (${Rows.num(r.skipped)}%.0f outside, skipped); " +
         f"${Rows.num(r.cells)}%.0f distinct depth-${st.depth} cells; threshold tree ${Rows.num(r.leaves)}%.0f leaves; " +
-        f"drawn: ${Rows.num(r.shown)}%.0f leaves.")
+        f"drawn: ${Rows.num(r.shown)}%.0f leaves" +
+        (if st.method == "loocv" then "." else f" (least LOO-CV: ${Rows.num(r.loocv)}%.0f)."))
 
   def run(): Unit = session.foreach { s =>
     val st = settings
@@ -167,7 +168,8 @@ object Main:
         option(value := "spc", "spc: split while count > n/2 or (1 - c/n) vol > threshold"))),
       numberBox("Threshold", threshold),
       choice("Select", method, Seq("none" -> "none (the threshold tree)", "loocv" -> "least LOO-CV",
-        "penalised" -> "greatest log-likelihood - leaves / tau")),
+        "penalised" -> "greatest log-likelihood - leaves / tau",
+        "mde" -> "minimum distance (MDE) on n/2 held-out points")),
       numberBox("tau", tau),
     )
 

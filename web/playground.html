@@ -77,7 +77,8 @@
     of 2-D points, computed by the <a href="https://github.com/oluies/duckdb-rp">rp</a> DuckDB extension inside
     DuckDB-WASM in this browser: every point is labelled with its cell at depth D, the tree is split top-down
     while a cell's priority exceeds the threshold, and <code>rp_select</code> picks a state on the coarsening
-    path by leave-one-out cross-validation or penalised likelihood. The theory is in the book
+    path by leave-one-out cross-validation, penalised likelihood, or the minimum distance estimate (MDE, the
+    paper's own method), which scores states against held-out validation points. The theory is in the book
     <a href="https://vake.works/books/ScaSCatBiT/">ScaSCatBiT</a>.</p>
   <div id="app"></div>
   <h2>References</h2>
