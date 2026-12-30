@@ -13,6 +13,7 @@
 #include "duckdb/main/client_context.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "rp_coarsen.hpp"
+#include "rp_mde.hpp"
 #include "rp_extension.hpp"
 #include "rp_struct.hpp"
 
@@ -124,6 +125,47 @@ rp::Histogram Select(ExpressionState &state, const rp::Histogram &h, const strin
 	}
 }
 
+//! The validation histogram for 'mde': on h's root box and depth, with its cells (their counts are the empirical
+//! measure); its points outside the box count in the denominator, as SparkDensityTree's getMDE counts them.
+rp::Validation ValidationOf(const rp::Histogram &h, Vector &hv, idx_t row) {
+	if (FlatVector::IsNull(hv, row)) {
+		throw InvalidInputException("rp_select: method 'mde' needs validation := a histogram of the validation points");
+	}
+	const auto v = ReadHistogram(hv, row);
+	if (v.paving.d != h.paving.d || v.paving.depth != h.paving.depth || v.paving.lo != h.paving.lo ||
+	    v.paving.hi != h.paving.hi) {
+		throw InvalidInputException("rp_select: the validation histogram must have h's root box and depth D");
+	}
+	if (!v.has_cells) {
+		throw InvalidInputException("rp_select: the validation histogram needs its cells (keep_cells := true)");
+	}
+	rp::Validation out;
+	out.cells = v.cells;
+	out.n = v.n + v.skipped;
+	return out;
+}
+
+rp::Histogram SelectMde(ExpressionState &state, const rp::Histogram &h, const rp::Validation &v, int k, double tau) {
+	try {
+		auto &context = state.GetContext();
+		rp::Interrupted interrupted = [&context]() {
+			return context.IsInterrupted();
+		};
+		const auto path = rp::CoarseningPath(h, tau, interrupted);
+		rp::Histogram out = h; // the chosen state, its replay interruptible as well
+		out.leaves = rp::LeavesAt(h, path, {rp::SelectMde(h, path, v, k, interrupted).step}, interrupted)[0];
+		return out;
+	} catch (const rp::InterruptedError &) {
+		throw InterruptException();
+	} catch (const rp::Error &e) {
+		throw InvalidInputException(e.what());
+	}
+}
+
+bool IsMde(const string &method) {
+	return StringUtil::CIEquals(method, "mde");
+}
+
 void SelectFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	args.Flatten();
 	result.SetVectorType(VectorType::FLAT_VECTOR);
@@ -136,8 +178,17 @@ void SelectFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 			throw InvalidInputException("rp_select: method must not be NULL");
 		}
 		const string method = FlatVector::GetData<string_t>(args.data[1])[row].GetString();
-		rp_write_histogram(C(result), row,
-		                   Select(state, ReadHistogram(args.data[0], row), method, Tau(args.data[2], row)));
+		const auto h = ReadHistogram(args.data[0], row);
+		if (IsMde(method)) {
+			if (FlatVector::IsNull(args.data[4], row)) {
+				throw InvalidInputException("rp_select: k must not be NULL");
+			}
+			const int k = FlatVector::GetData<int32_t>(args.data[4])[row];
+			const auto v = ValidationOf(h, args.data[3], row);
+			rp_write_histogram(C(result), row, SelectMde(state, h, v, k, Tau(args.data[2], row)));
+			continue;
+		}
+		rp_write_histogram(C(result), row, Select(state, h, method, Tau(args.data[2], row)));
 	}
 }
 
@@ -157,6 +208,8 @@ void RegisterSelect(ExtensionLoader &loader) {
 	sig.GetParameter(0).SetName("h");
 	sig.AddParameter("method", LogicalType::VARCHAR, Value("loocv"));
 	sig.AddParameter("tau", LogicalType::DOUBLE, Value::DOUBLE(1.0));
+	sig.AddParameter("validation", hist, Value(hist)); // for method 'mde': a histogram of the validation points
+	sig.AddParameter("k", LogicalType::INTEGER, Value::INTEGER(10));
 	loader.RegisterFunction(select);
 }
 

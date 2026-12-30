@@ -187,6 +187,9 @@ $$
 reference's strict comparisons. The selected histogram keeps the original cells, so it can be stored, merged
 or selected again.
 
+`method := 'mde'` is the third choice, the minimum distance estimate (SparkDensityTree's `getMDE`): it scores
+states against held-out validation points instead (`validation :=` a histogram of them; [functions](functions.md#rp_select)).
+
 ## 11. Merging is exact
 
 Data split across processes or files gives one histogram each. `rp_merge_states(a, b)` adds the depth-$D$ counts

@@ -22,6 +22,7 @@ set(EXTENSION_SOURCES
     src/core/rp_tree.cpp
     src/core/rp_format.cpp
     src/core/rp_coarsen.cpp
+    src/core/rp_mde.cpp
     src/core/rp_distance.cpp
     src/core/rp_rootbox.cpp
     # bindings on the stable C API (duckdb.h)

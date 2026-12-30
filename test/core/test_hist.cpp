@@ -2,12 +2,14 @@
 // Expected trees are derived by hand; the arithmetic is in the comments.
 #include "check.hpp"
 #include "rp_coarsen.hpp"
+#include "rp_mde.hpp"
 #include "rp_hist.hpp"
 
 #include <algorithm>
 #include <map>
 #include <cmath>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -697,6 +699,188 @@ void TestSelectShortcuts() {
 	CHECK(at0 && atLast && between);
 }
 
+//! getMDE by brute force: every candidate's density on every depth-D cell (each cell lies in one leaf of each
+//! candidate, or none), so the Yatracos sets and their integrals need no atoms. Shares only LeavesAt with rp.
+std::vector<double> NaiveMdeDeltas(const rp::Histogram &h, const std::vector<rp::PathStep> &path,
+                                   const std::vector<size_t> &steps, const rp::Validation &v) {
+	const int D = h.paving.depth;
+	const auto cands = rp::LeavesAt(h, path, steps);
+	const size_t k = steps.size(), cells = size_t(1) << D;
+	std::vector<double> dens(cells * k, 0.0), w(cells, 0.0);
+	for (size_t t = 0; t < k; t++) {
+		for (const auto &leaf : cands[t]) {
+			const int below = D - leaf.label.Depth();
+			const uint64_t first = (leaf.label.lo << below) - cells;
+			for (uint64_t c = first; c < first + (uint64_t(1) << below); c++) {
+				dens[c * k + t] = h.Density(leaf);
+			}
+		}
+	}
+	for (const auto &cell : v.cells) {
+		w[cell.label.lo - cells] = double(cell.count) / double(v.n);
+	}
+	const double vol = h.paving.VolumeAt(D);
+	std::vector<double> deltas(k, 0.0);
+	for (size_t i = 0; i < k; i++) {
+		for (size_t j = 0; j < k; j++) {
+			if (i == j) {
+				continue;
+			}
+			std::vector<double> integral(k, 0.0);
+			double mass = 0;
+			for (size_t c = 0; c < cells; c++) {
+				if (dens[c * k + i] > dens[c * k + j]) {
+					for (size_t t = 0; t < k; t++) {
+						integral[t] += vol * dens[c * k + t];
+					}
+					mass += w[c];
+				}
+			}
+			for (size_t t = 0; t < k; t++) {
+				deltas[t] = std::max(deltas[t], std::fabs(integral[t] - mass));
+			}
+		}
+	}
+	return deltas;
+}
+
+void TestMde() {
+	// MdeDeltas against the per-cell brute force on random states, and SelectMde against getMDE written out over
+	// it; 2-D mixtures at D = 10 (1,024 cells), validation points partly outside the box
+	std::mt19937_64 rng(37);
+	std::normal_distribution<double> g(0.0, 1.0);
+	std::uniform_real_distribution<double> u(0.0, 1.0);
+	bool deltas_same = true, choice_same = true;
+	int chosen_between = 0;
+	for (int rep = 0; rep < 8; rep++) {
+		double lo[2] = {0, 0}, hi[2] = {1, 1};
+		Paving pav = Paving::Make(lo, hi, 2, 10);
+		auto draw = [&](double *x) {
+			const int c = int(u(rng) * 3);
+			x[0] = (c == 0 ? 0.3 : c == 1 ? 0.7 : 0.5) + 0.08 * g(rng);
+			x[1] = (c == 0 ? 0.3 : c == 1 ? 0.6 : 0.8) + 0.08 * g(rng);
+		};
+		rp::CellCounts train, val;
+		double x[2], work[4];
+		Label l;
+		for (int i = 0; i < 800 + 200 * rep; i++) {
+			draw(x);
+			if (rp::CellOf(pav, x, work, &l)) {
+				train.Add(l);
+			}
+		}
+		rp::Validation v;
+		for (int i = 0; i < 400 + 100 * rep; i++, v.n++) {
+			draw(x);
+			if (rp::CellOf(pav, x, work, &l)) {
+				val.Add(l);
+			}
+		}
+		v.cells = val.Sorted();
+		auto h = rp::MakeHistogram(pav, P(Priority::SEB, 2 + rep % 3), train.Sorted(), 0);
+		const auto path = rp::CoarseningPath(h, 1.0);
+		const size_t last = path.size() - 1;
+		for (int trial = 0; trial < 4; trial++) {
+			std::set<size_t> pick;
+			while (pick.size() < 5) {
+				pick.insert(size_t(u(rng) * double(last + 1)) % (last + 1));
+			}
+			const std::vector<size_t> steps(pick.rbegin(), pick.rend());
+			const auto ours = rp::MdeDeltas(h, path, steps, v), naive = NaiveMdeDeltas(h, path, steps, v);
+			for (size_t t = 0; t < steps.size(); t++) {
+				deltas_same = deltas_same && std::fabs(ours[t] - naive[t]) < 1e-12;
+			}
+		}
+		// getMDE over the brute-force deltas
+		auto leaves = [&path](size_t s) {
+			return path[std::min(s, path.size() - 1)].n_leaves;
+		};
+		auto round = [&](size_t largest, int64_t stop, int64_t k) {
+			const int64_t stop_index = leaves(largest) - stop, step = std::max<int64_t>(stop_index / (k - 1), 1);
+			const int64_t lim = std::min(stop_index, leaves(largest) - 1);
+			std::set<size_t> uniq;
+			for (int64_t i = 0; i <= std::max<int64_t>(lim, 0) / step; i++) {
+				uniq.insert(std::min(largest + size_t(i * step), last));
+			}
+			const std::vector<size_t> steps(uniq.rbegin(), uniq.rend());
+			const auto d = NaiveMdeDeltas(h, path, steps, v);
+			const size_t b = size_t(std::min_element(d.begin(), d.end()) - d.begin());
+			return std::make_pair(steps[b], steps[std::min(b + 1, steps.size() - 1)]);
+		};
+		const int64_t k = 10;
+		auto r = round(0, 1, k);
+		int64_t diff = leaves(r.second) - leaves(r.first);
+		while (2 * diff > k) {
+			r = round(r.second, leaves(r.second) - 2 * diff, k);
+			diff = leaves(r.second) - leaves(r.first);
+		}
+		if (diff > 1) {
+			r = round(r.second, leaves(r.second) - 2 * diff, 2 * diff + 1);
+		}
+		const auto choice = rp::SelectMde(h, path, v, int(k));
+		choice_same = choice_same && choice.step == r.first;
+		chosen_between += choice.step > 0 && choice.step < last;
+	}
+	CHECK(deltas_same);
+	CHECK(choice_same);
+	{
+		// review 3441: leaves 47 or more levels below the shallowest are real atoms, not rounding remainders. A
+		// cluster at depth about 56 and an outlier in a shallow leaf (1-D, D = 60): every candidate's density must
+		// integrate over the atoms to its integral over its own leaves (the share of the points in the box)
+		double lo1[1] = {0}, hi1[1] = {1};
+		Paving deep = Paving::Make(lo1, hi1, 1, 60);
+		rp::CellCounts tc, vc;
+		double y, w1[2];
+		Label l1;
+		for (int i = 0; i < 64; i++) {
+			y = std::ldexp(double(i), -56);
+			rp::CellOf(deep, &y, w1, &l1);
+			tc.Add(l1);
+			vc.Add(l1);
+		}
+		y = 0.9;
+		rp::CellOf(deep, &y, w1, &l1);
+		tc.Add(l1);
+		rp::Validation dv;
+		dv.cells = vc.Sorted();
+		dv.n = 64;
+		auto dh = rp::MakeHistogram(deep, P(Priority::SEB, 1), tc.Sorted(), 0);
+		const auto dpath = rp::CoarseningPath(dh, 1.0);
+		const std::vector<size_t> dsteps {dpath.size() - 1, dpath.size() / 2, 0};
+		bool mass_kept = true;
+		for (double m : rp::MdeAtomIntegrals(dh, dpath, dsteps, dv)) {
+			mass_kept = mass_kept && std::fabs(m - 1.0) < 1e-9;
+		}
+		CHECK(mass_kept);
+	}
+	CHECK(chosen_between > 0); // the mixtures pick a state strictly inside the path
+	// input checks (CHANGES-2026 fix 2), and no validation points
+	double lo[1] = {0}, hi[1] = {1};
+	auto h = Four(P(Priority::SEB, 1));
+	const auto path = rp::CoarseningPath(h, 1.0);
+	rp::Validation none, some;
+	some.n = 3;
+	bool threw_k = false, threw_leaves = false, threw_none = false;
+	try {
+		rp::SelectMde(h, path, some, 3);
+	} catch (const rp::Error &) {
+		threw_k = true;
+	}
+	try {
+		rp::SelectMde(h, path, some, 10);
+	} catch (const rp::Error &) {
+		threw_leaves = true;
+	}
+	try {
+		rp::SelectMde(h, path, none, 4);
+	} catch (const rp::Error &) {
+		threw_none = true;
+	}
+	CHECK(threw_k && threw_leaves && threw_none);
+	(void)lo;
+	(void)hi;
+}
+
 void TestCoarsenAgainstNaive() {
 	// random histograms at D = 40 (every label fits 64 bits: the coarsener's flat table) and D = 100, where a pair of
 	// points that part only at depth about 80 forces leaves below depth 63 (its fallback map); SEB and SPC. SPC
@@ -858,6 +1042,7 @@ void RunHistTests() {
 	TestFlatMapErase();
 	TestCoarsenAgainstNaive();
 	TestSelectShortcuts();
+	TestMde();
 	TestSortedOrder();
 	TestAbsorbParallel();
 }
