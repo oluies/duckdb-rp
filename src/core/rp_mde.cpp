@@ -5,7 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
-#include <unordered_map>
+#include <queue>
+#include <tuple>
 
 namespace rp {
 
@@ -25,85 +26,108 @@ struct Atoms {
 	std::vector<double> vol, dens, w;
 };
 
-//! The candidates' leaves as one family of nested nodes: each node once, with the candidates that have it as a
-//! leaf and their densities there.
-struct Family {
-	std::unordered_map<Label, size_t, LabelHash> index;
-	std::vector<Label> labels;
-	std::vector<std::vector<std::pair<size_t, double>>> owners;
-
-	Family(const Histogram &h, const std::vector<std::vector<Leaf>> &cands, const Interrupted &interrupted) {
-		size_t seen = 0;
-		for (size_t t = 0; t < cands.size(); t++) {
-			for (const auto &leaf : cands[t]) {
-				Every4096(interrupted, seen++);
-				Add(leaf.label).emplace_back(t, h.Density(leaf));
-			}
-		}
-	}
-	std::vector<std::pair<size_t, double>> &Add(const Label &l) {
-		auto it = index.emplace(l, labels.size()).first;
-		if (it->second == labels.size()) {
-			labels.push_back(l);
-			owners.emplace_back();
-		}
-		return owners[it->second];
-	}
-	//! The deepest node of the family at or above `l` (up = 0 is `l` itself), from `from` levels up.
-	bool Above(const Label &l, int from, size_t *node) const {
-		for (int up = from; up <= l.Depth(); up++) {
-			auto it = index.find(l.Ancestor(up));
-			if (it != index.end()) {
-				*node = it->second;
-				return true;
-			}
-		}
-		return false;
-	}
+//! One family node in tree order: a label and, for the candidates whose leaf it is, their densities there.
+struct Node {
+	Label label;
+	Label start; //!< its leftmost depth-D cell
+	int depth;
+	std::vector<std::pair<size_t, double>> owners;
 };
 
-//! Candidate t's density on node a: that of t's leaf holding it, the node itself or an ancestor; 0 where t has none.
-std::vector<double> AtomDensities(const Family &f, size_t k, const Interrupted &interrupted) {
-	std::vector<double> dens(f.labels.size() * k, 0.0);
-	for (size_t a = 0; a < f.labels.size(); a++) {
-		Every4096(interrupted, a);
-		for (int up = 0; up <= f.labels[a].Depth(); up++) {
-			auto it = f.index.find(f.labels[a].Ancestor(up));
-			if (it == f.index.end()) {
-				continue;
-			}
-			for (const auto &o : f.owners[it->second]) {
-				dens[a * k + o.first] = o.second;
-			}
-		}
-	}
-	return dens;
+//! Whether node `p` contains `a` (or is it): the family is nested, so a node lies inside or outside each other.
+bool Contains(const Node &p, const Node &a) {
+	return p.depth <= a.depth && a.label.Ancestor(a.depth - p.depth) == p.label;
 }
 
-//! Each node's volume less its family children's: the atom it stands for.
-std::vector<double> RemainingVolumes(const Histogram &h, const Family &f, const Interrupted &interrupted) {
-	std::vector<double> rem(f.labels.size());
-	for (size_t a = 0; a < f.labels.size(); a++) {
-		Every4096(interrupted, a);
-		rem[a] += h.paving.VolumeAt(f.labels[a].Depth());
-		size_t parent;
-		if (f.Above(f.labels[a], 1, &parent)) {
-			rem[parent] -= h.paving.VolumeAt(f.labels[a].Depth());
-		}
-	}
-	return rem;
+bool Contains(const Node &p, const Label &cell, int cell_depth) {
+	return p.depth <= cell_depth && cell.Ancestor(cell_depth - p.depth) == p.label;
 }
 
-//! Validation points per atom: a cell's atom is its deepest ancestor (or itself) in the family; cells outside every
-//! leaf count only in the denominator.
-std::vector<double> ValidationCounts(const Family &f, const Validation &validation, const Interrupted &interrupted) {
-	std::vector<double> w(f.labels.size(), 0.0);
+//! The candidates' leaves merged in tree order (by leftmost cell, then ancestor first), each label once. Each
+//! candidate's leaves are already left to right and disjoint, so a k-way merge needs no hash map or full sort.
+std::vector<Node> Family(const Histogram &h, const std::vector<std::vector<Leaf>> &cands,
+                         const Interrupted &interrupted) {
+	const int D = h.paving.depth;
+	using Head = std::tuple<Label, int, size_t, size_t>; // start, depth, candidate, index
+	std::priority_queue<Head, std::vector<Head>, std::greater<Head>> heads;
+	auto push = [&](size_t t, size_t i) {
+		if (i < cands[t].size()) {
+			const Label &l = cands[t][i].label;
+			heads.emplace(l.Shl(D - l.Depth()), l.Depth(), t, i);
+		}
+	};
+	for (size_t t = 0; t < cands.size(); t++) {
+		push(t, 0);
+	}
+	std::vector<Node> out;
+	for (size_t n = 0; !heads.empty(); n++) {
+		Every4096(interrupted, n);
+		const auto [start, depth, t, i] = heads.top();
+		heads.pop();
+		const Leaf &leaf = cands[t][i];
+		if (out.empty() || !(out.back().label == leaf.label)) {
+			out.push_back(Node {leaf.label, start, depth, {}});
+		}
+		out.back().owners.emplace_back(t, h.Density(leaf));
+		push(t, i + 1);
+	}
+	return out;
+}
+
+//! Pops the open nodes that do not contain `inner`; the top left is its deepest ancestor in the family.
+template <class INNER>
+void PopTo(const std::vector<Node> &nodes, std::vector<size_t> &open, const INNER &inner) {
+	while (!open.empty() && !inner(nodes[open.back()])) {
+		open.pop_back();
+	}
+}
+
+//! One sweep in tree order with the stack of open ancestors: a node inherits its parent's densities (each
+//! candidate's leaf at or above the parent is also above it), then its own candidates' replace them, and its
+//! volume leaves the parent's atom. dens is nodes x k, rem each node's remaining volume.
+void SweepDensities(const Histogram &h, const std::vector<Node> &nodes, size_t k, std::vector<double> &dens,
+                    std::vector<double> &rem, const Interrupted &interrupted) {
+	const size_t m = nodes.size();
+	dens.assign(m * k, 0.0);
+	rem.assign(m, 0.0);
+	std::vector<size_t> open;
+	for (size_t a = 0; a < m; a++) {
+		Every4096(interrupted, a);
+		PopTo(nodes, open, [&](const Node &p) { return Contains(p, nodes[a]); });
+		rem[a] = h.paving.VolumeAt(nodes[a].depth);
+		if (!open.empty()) {
+			const size_t parent = open.back();
+			std::copy(dens.begin() + int64_t(parent * k), dens.begin() + int64_t((parent + 1) * k),
+			          dens.begin() + int64_t(a * k));
+			rem[parent] -= rem[a];
+		}
+		for (const auto &o : nodes[a].owners) {
+			dens[a * k + o.first] = o.second;
+		}
+		open.push_back(a);
+	}
+}
+
+//! The validation cells, sorted left to right, walked with the family: a cell's atom is the deepest node holding
+//! it, the top of the stack of nodes started at or before it once those not holding it are popped. Cells outside
+//! every leaf count only in the denominator.
+std::vector<double> ValidationCounts(const Histogram &h, const std::vector<Node> &nodes, const Validation &validation,
+                                     const Interrupted &interrupted) {
+	std::vector<double> w(nodes.size(), 0.0);
+	std::vector<size_t> open;
+	size_t next = 0;
 	for (size_t c = 0; c < validation.cells.size(); c++) {
 		Every4096(interrupted, c);
-		const auto &cell = validation.cells[c];
-		size_t atom;
-		if (f.Above(cell.label, 0, &atom)) {
-			w[atom] += double(cell.count);
+		const Label &cell = validation.cells[c].label;
+		const int cd = cell.Depth();
+		const Label cstart = cell.Shl(h.paving.depth - cd);
+		for (; next < nodes.size() && !(cstart < nodes[next].start); next++) {
+			PopTo(nodes, open, [&](const Node &p) { return Contains(p, nodes[next]); });
+			open.push_back(next);
+		}
+		PopTo(nodes, open, [&](const Node &p) { return Contains(p, cell, cd); });
+		if (!open.empty()) {
+			w[open.back()] += double(validation.cells[c].count);
 		}
 	}
 	return w;
@@ -112,17 +136,17 @@ std::vector<double> ValidationCounts(const Family &f, const Validation &validati
 Atoms MakeAtoms(const Histogram &h, const std::vector<std::vector<Leaf>> &cands, const Validation &validation,
                 const Interrupted &interrupted) {
 	const size_t k = cands.size();
-	const Family f(h, cands, interrupted);
-	const auto dens = AtomDensities(f, k, interrupted);
-	const auto rem = RemainingVolumes(h, f, interrupted);
-	const auto w = ValidationCounts(f, validation, interrupted);
+	const auto nodes = Family(h, cands, interrupted);
+	std::vector<double> dens, rem;
+	SweepDensities(h, nodes, k, dens, rem, interrupted);
+	const auto w = ValidationCounts(h, nodes, validation, interrupted);
 	Atoms out;
 	out.k = k;
-	for (size_t a = 0; a < f.labels.size(); a++) {
+	for (size_t a = 0; a < nodes.size(); a++) {
 		Every4096(interrupted, a);
 		// a node its family children cover leaves only rounding: compared with its own volume, not the largest
 		// leaf's, so a real leaf 47 or more levels below the shallowest stays an atom
-		if (rem[a] > 1e-14 * h.paving.VolumeAt(f.labels[a].Depth())) {
+		if (rem[a] > 1e-14 * h.paving.VolumeAt(nodes[a].depth)) {
 			out.vol.push_back(rem[a]);
 			out.dens.insert(out.dens.end(), dens.begin() + int64_t(a * k), dens.begin() + int64_t((a + 1) * k));
 			out.w.push_back(w[a] / double(validation.n));
