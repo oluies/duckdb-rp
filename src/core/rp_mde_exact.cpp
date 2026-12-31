@@ -14,16 +14,115 @@ namespace rp {
 
 namespace {
 
-using u128 = unsigned __int128;
+// Portable integer arithmetic: no unsigned __int128 or compiler builtins (MSVC has neither). Carries and borrows wrap
+// on purpose.
+
+//! a + b + carry, the carry out (0 or 1) left in carry.
+RP_WRAPS_ON_PURPOSE uint64_t AddCarry(uint64_t a, uint64_t b, uint64_t &carry) {
+	const uint64_t s = a + b;
+	const uint64_t c1 = s < a ? 1 : 0;
+	const uint64_t t = s + carry;
+	const uint64_t c2 = t < s ? 1 : 0;
+	carry = c1 + c2;
+	return t;
+}
+
+//! a - b - borrow, the borrow out (0 or 1) left in borrow.
+RP_WRAPS_ON_PURPOSE uint64_t SubBorrow(uint64_t a, uint64_t b, uint64_t &borrow) {
+	const uint64_t d = a - b;
+	const uint64_t b1 = a < b ? 1 : 0;
+	const uint64_t t = d - borrow;
+	const uint64_t b2 = d < borrow ? 1 : 0;
+	borrow = b1 + b2;
+	return t;
+}
+
+//! The 128-bit product a b as (hi, lo), from 32-bit halves.
+RP_WRAPS_ON_PURPOSE void Mul64(uint64_t a, uint64_t b, uint64_t &hi, uint64_t &lo) {
+	const uint64_t a0 = a & 0xFFFFFFFFU, a1 = a >> 32U, b0 = b & 0xFFFFFFFFU, b1 = b >> 32U;
+	const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+	const uint64_t mid = (p00 >> 32U) + (p01 & 0xFFFFFFFFU) + (p10 & 0xFFFFFFFFU);
+	lo = (mid << 32U) | (p00 & 0xFFFFFFFFU);
+	hi = p11 + (p01 >> 32U) + (p10 >> 32U) + (mid >> 32U);
+}
+
+//! The number of significant bits of x (0 for 0).
+int BitLength(uint64_t x) {
+	int n = 0;
+	for (; x; x >>= 1U) {
+		n++;
+	}
+	return n;
+}
+
+//! A 128-bit unsigned integer as two limbs: arc lengths (a sum of |a - b| over the path) and volumes in cells.
+struct U128 {
+	uint64_t hi = 0, lo = 0;
+
+	static U128 Pow2(unsigned k) { // k < 128
+		U128 out;
+		(k < 64 ? out.lo : out.hi) = uint64_t(1) << (k % 64U);
+		return out;
+	}
+	U128 operator+(const U128 &o) const {
+		uint64_t c = 0;
+		U128 out;
+		out.lo = AddCarry(lo, o.lo, c);
+		out.hi = AddCarry(hi, o.hi, c);
+		return out;
+	}
+	//! *this - o, for *this >= o.
+	U128 operator-(const U128 &o) const {
+		uint64_t b = 0;
+		U128 out;
+		out.lo = SubBorrow(lo, o.lo, b);
+		out.hi = SubBorrow(hi, o.hi, b);
+		return out;
+	}
+	//! *this times a small factor, for a product below 2^128.
+	U128 Times(uint64_t k) const {
+		U128 out;
+		uint64_t carry_hi = 0;
+		Mul64(lo, k, carry_hi, out.lo);
+		uint64_t h_hi = 0, h_lo = 0;
+		Mul64(hi, k, h_hi, h_lo);
+		out.hi = h_lo + carry_hi;
+		return out;
+	}
+	bool operator<(const U128 &o) const {
+		return hi != o.hi ? hi < o.hi : lo < o.lo;
+	}
+	bool operator>=(const U128 &o) const {
+		return !(*this < o);
+	}
+	//! The nearest double, rounded once (as Java's BigInteger.doubleValue): shifted into 64 bits with a sticky bit.
+	double ToDouble() const {
+		if (hi == 0) {
+			return double(lo);
+		}
+		const int k = BitLength(hi);
+		const uint64_t dropped = k == 64 ? lo : lo & ((uint64_t(1) << unsigned(k)) - 1);
+		const uint64_t sticky = dropped ? 1U : 0U;
+		const uint64_t top = (k == 64 ? hi : (hi << unsigned(64 - k)) | (lo >> unsigned(k))) | sticky;
+		return std::ldexp(double(top), k);
+	}
+};
 
 //! A non-negative integer of any size (little-endian 64-bit limbs): the search's numbers exceed 128 bits at large D.
 class Big {
 public:
 	Big() = default;
-	explicit Big(u128 v) {
-		while (v) {
-			limbs_.push_back(uint64_t(v));
-			v >>= 64U;
+	explicit Big(uint64_t v) {
+		if (v) {
+			limbs_.push_back(v);
+		}
+	}
+	explicit Big(const U128 &v) {
+		if (v.lo || v.hi) {
+			limbs_.push_back(v.lo);
+		}
+		if (v.hi) {
+			limbs_.push_back(v.hi);
 		}
 	}
 	bool IsZero() const {
@@ -31,14 +130,12 @@ public:
 	}
 	Big &operator+=(const Big &o) {
 		limbs_.resize(std::max(limbs_.size(), o.limbs_.size()), 0);
-		u128 carry = 0;
+		uint64_t carry = 0;
 		for (size_t i = 0; i < limbs_.size(); i++) {
-			const u128 s = u128(limbs_[i]) + (i < o.limbs_.size() ? o.limbs_[i] : 0) + carry;
-			limbs_[i] = uint64_t(s);
-			carry = s >> 64U;
+			limbs_[i] = AddCarry(limbs_[i], i < o.limbs_.size() ? o.limbs_[i] : 0, carry);
 		}
 		if (carry) {
-			limbs_.push_back(uint64_t(carry));
+			limbs_.push_back(carry);
 		}
 		return *this;
 	}
@@ -49,12 +146,9 @@ public:
 	//! *this - o, for *this >= o.
 	Big Minus(const Big &o) const {
 		Big out = *this;
-		u128 borrow = 0;
+		uint64_t borrow = 0;
 		for (size_t i = 0; i < out.limbs_.size(); i++) {
-			const u128 sub = u128(i < o.limbs_.size() ? o.limbs_[i] : 0) + borrow;
-			const u128 cur = out.limbs_[i];
-			borrow = cur < sub ? 1 : 0;
-			out.limbs_[i] = uint64_t((cur + (borrow << 64U)) - sub); // no wrap: borrows 2^64 when needed
+			out.limbs_[i] = SubBorrow(out.limbs_[i], i < o.limbs_.size() ? o.limbs_[i] : 0, borrow);
 		}
 		out.Trim();
 		return out;
@@ -66,13 +160,19 @@ public:
 		}
 		out.limbs_.assign(limbs_.size() + o.limbs_.size(), 0);
 		for (size_t i = 0; i < limbs_.size(); i++) {
-			u128 carry = 0;
+			uint64_t carry = 0; // the running high word, below 2^64 since (2^64 - 1)^2 + 2 (2^64 - 1) < 2^128
 			for (size_t j = 0; j < o.limbs_.size(); j++) {
-				const u128 cur = u128(out.limbs_[i + j]) + u128(limbs_[i]) * o.limbs_[j] + carry;
-				out.limbs_[i + j] = uint64_t(cur);
-				carry = cur >> 64U;
+				uint64_t hi = 0, lo = 0, c = 0;
+				Mul64(limbs_[i], o.limbs_[j], hi, lo);
+				lo = AddCarry(lo, out.limbs_[i + j], c);
+				hi += c;
+				c = 0;
+				lo = AddCarry(lo, carry, c);
+				hi += c;
+				out.limbs_[i + j] = lo;
+				carry = hi;
 			}
-			out.limbs_[i + o.limbs_.size()] = uint64_t(carry);
+			out.limbs_[i + o.limbs_.size()] = carry;
 		}
 		out.Trim();
 		return out;
@@ -134,33 +234,29 @@ struct U256 {
 		return out;
 	}
 	U256 &operator+=(const U256 &o) {
-		u128 carry = 0;
+		uint64_t carry = 0;
 		for (int i = 0; i < 4; i++) {
-			const u128 sum = u128(w[i]) + o.w[i] + carry;
-			w[i] = uint64_t(sum);
-			carry = sum >> 64U;
+			w[i] = AddCarry(w[i], o.w[i], carry);
 		}
 		return *this;
 	}
 	//! *this - o, for *this >= o.
 	U256 &operator-=(const U256 &o) {
-		u128 borrow = 0;
+		uint64_t borrow = 0;
 		for (int i = 0; i < 4; i++) {
-			const u128 sub = u128(o.w[i]) + borrow;
-			const u128 cur = w[i];
-			borrow = cur < sub ? 1 : 0;
-			w[i] = uint64_t((cur + (borrow << 64U)) - sub);
+			w[i] = SubBorrow(w[i], o.w[i], borrow);
 		}
 		return *this;
 	}
 	//! c v 2^shift, for a result below 2^256.
-	static U256 MulShift(uint64_t c, u128 v, int shift) {
-		const u128 lo = u128(c) * uint64_t(v), hi = u128(c) * uint64_t(v >> 64U);
+	static U256 MulShift(uint64_t c, const U128 &v, int shift) {
+		uint64_t lo_hi = 0, lo_lo = 0, hi_hi = 0, hi_lo = 0, carry = 0;
+		Mul64(c, v.lo, lo_hi, lo_lo);
+		Mul64(c, v.hi, hi_hi, hi_lo);
 		U256 out;
-		out.w[0] = uint64_t(lo);
-		const u128 mid = (lo >> 64U) + uint64_t(hi);
-		out.w[1] = uint64_t(mid);
-		out.w[2] = uint64_t((hi >> 64U) + (mid >> 64U));
+		out.w[0] = lo_lo;
+		out.w[1] = AddCarry(lo_hi, hi_lo, carry);
+		out.w[2] = hi_hi + carry;
 		return out.Shl(shift);
 	}
 	U256 Shl(int bits) const {
@@ -188,12 +284,13 @@ bool KeyGreater(uint64_t ca, int la, uint64_t cb, int lb) {
 	if (ca == 0 || cb == 0) {
 		return ca > 0 && cb == 0;
 	}
-	const int ba = 64 - __builtin_clzll(ca) + la, bb = 64 - __builtin_clzll(cb) + lb;
+	const int ba = BitLength(ca) + la, bb = BitLength(cb) + lb;
 	if (ba != bb) {
 		return ba > bb;
 	}
-	// equal bit lengths: the exponents differ by at most 63
-	return la >= lb ? (u128(ca) << unsigned(la - lb)) > u128(cb) : u128(ca) > (u128(cb) << unsigned(lb - la));
+	// equal bit lengths: the exponents differ by at most 63, so the shifted one keeps the other's bit length, and
+	// comparing their top 64 bits decides (the shift fills with zeros)
+	return la >= lb ? (ca << unsigned(la - lb)) > cb : ca > (cb << unsigned(lb - la));
 }
 
 //! A finite double's exact value as num / den, den a power of two.
@@ -380,11 +477,11 @@ struct Search {
 	//! V_x the integer volume (in depth-D cells) of A inside x. `want` sorted; the sums in its order.
 	std::vector<U256> MassAlongPath(const std::vector<char> &in_a, const std::vector<size_t> &want) const {
 		const size_t nc = comp.size();
-		std::vector<u128> vol(node_count.size(), 0);
+		std::vector<U128> vol(node_count.size());
 		U256 sum;
 		for (size_t j = 0; j < nc; j++) {
 			if (in_a[j]) {
-				vol[j] = u128(1) << unsigned(D - node_depth[j]);
+				vol[j] = U128::Pow2(unsigned(D - node_depth[j]));
 				sum += U256::Shifted(node_count[j], D);
 			}
 		}
@@ -414,7 +511,7 @@ struct Search {
 	               std::unordered_map<size_t, Big> &best) const {
 		uint64_t n_a = 0;
 		for (size_t j = 0; j < comp.size(); j++) {
-			in_a[j] = KeyGreater(ka[j].first, ka[j].second, kb[j].first, kb[j].second);
+			in_a[j] = KeyGreater(ka[j].first, ka[j].second, kb[j].first, kb[j].second) ? 1 : 0;
 			n_a += in_a[j] ? kappa[j] : 0;
 		}
 		const auto sums = MassAlongPath(in_a, want);
@@ -475,7 +572,7 @@ std::vector<uint64_t> Kappa(const std::vector<Label> &comp, const Validation &v)
 }
 
 //! The first round: k states spaced by arc length (all of them when k exceeds the path), and both ends.
-std::vector<size_t> FirstRound(const std::vector<u128> &arcs, size_t h, int k) {
+std::vector<size_t> FirstRound(const std::vector<U128> &arcs, size_t h, int k) {
 	std::vector<size_t> u;
 	if (size_t(k) > h) {
 		for (size_t t = 0; t <= h; t++) {
@@ -483,15 +580,15 @@ std::vector<size_t> FirstRound(const std::vector<u128> &arcs, size_t h, int k) {
 		}
 		return u;
 	}
-	const u128 total = arcs[h];
+	const U128 total = arcs[h];
 	for (int j = 0; j < k - 1; j++) {
-		if (total == 0) {
+		if (total.hi == 0 && total.lo == 0) {
 			u.push_back(size_t(std::floor(double(j) * double(h) / double(k - 1) + 0.5)));
 			continue;
 		}
-		const u128 target = total * u128(j);
+		const U128 target = total.Times(uint64_t(j));
 		size_t t = 0;
-		while (arcs[t] * u128(k - 1) < target) {
+		while (arcs[t].Times(uint64_t(k - 1)) < target) {
 			t++;
 		}
 		u.push_back(t);
@@ -509,7 +606,9 @@ double MdeDbar(size_t states, uint64_t phin, uint64_t delta_inv) {
 	if (states < 1 || phin < 1 || phin >= (uint64_t(1) << 52U) || delta_inv < 20) {
 		throw Error("rp: Dbar needs at least one state, 1 <= phin < 2^52 and delta <= 1/20");
 	}
-	const double x = double(u128(states) * u128(states) * 2 * delta_inv);
+	U128 sq;
+	Mul64(uint64_t(states), uint64_t(states), sq.hi, sq.lo);
+	const double x = sq.Times(2 * delta_inv).ToDouble(); // rounded once, as BigInteger.doubleValue
 	double v = std::sqrt(std::log(x) / (2.0 * double(phin)));
 	for (int i = 0; i < 4; i++) {
 		v = std::nextafter(v, INFINITY);
@@ -526,7 +625,7 @@ struct Settle {
 };
 
 //! The next round: the midpoint state of each gap of U not yet settled, and the gaps' ends (Selection.search).
-void SplitGaps(const std::vector<size_t> &u, std::unordered_map<size_t, Big> &num, const std::vector<u128> &arcs,
+void SplitGaps(const std::vector<size_t> &u, std::unordered_map<size_t, Big> &num, const std::vector<U128> &arcs,
                const Settle &st, std::vector<size_t> &next, std::vector<size_t> &ends) {
 	for (size_t i = 0; i + 1 < u.size(); i++) {
 		const size_t a = u[i], b = u[i + 1];
@@ -535,9 +634,9 @@ void SplitGaps(const std::vector<size_t> &u, std::unordered_map<size_t, Big> &nu
 			continue;
 		}
 		// the first state whose arc reaches the gap's midpoint: 2 (arc - arc_a) >= span
-		const u128 span = arcs[b] - arcs[a];
+		const U128 span = arcs[b] - arcs[a];
 		size_t t = a;
-		while (t + 1 < arcs.size() && (arcs[t] - arcs[a]) * 2 < span) {
+		while (t + 1 < arcs.size() && (arcs[t] - arcs[a]).Times(2) < span) {
 			t++;
 		}
 		next.push_back(std::min(std::max(t, a + 1), b - 1));
@@ -551,11 +650,13 @@ void SortUnique(std::vector<size_t> &v) {
 	v.erase(std::unique(v.begin(), v.end()), v.end());
 }
 
-std::vector<u128> Arcs(const PathP &p) {
-	std::vector<u128> arcs(p.steps.size() + 1, 0);
+std::vector<U128> Arcs(const PathP &p) {
+	std::vector<U128> arcs(p.steps.size() + 1);
 	for (size_t i = 0; i < p.steps.size(); i++) {
 		const auto &s = p.steps[i];
-		arcs[i + 1] = arcs[i] + (s.left > s.right ? s.left - s.right : s.right - s.left);
+		U128 step;
+		step.lo = s.left > s.right ? s.left - s.right : s.right - s.left;
+		arcs[i + 1] = arcs[i] + step;
 	}
 	return arcs;
 }
