@@ -29,8 +29,8 @@ rp_density_scan((SELECT ... FROM points), 'SELECT h FROM hist', x := 'x')    -- 
 rp_leaves(h) -> TABLE(label, depth, count, volume, density)
 rp_overfull(h) -> BIGINT                                                      -- leaves at depth D the rule would still split
 rp_coarsening_path(h, tau := 1.0) -> TABLE(step, n_leaves, loglik, penalty, loocv_score)
-rp_select(h, method := 'loocv' | 'penalised' | 'mde', tau := 1.0,           -- 'mde': validation := a histogram
-          validation := NULL, k := 10) -> histogram STRUCT                     -- of held-out points (getMDE)
+rp_select(h, method := 'loocv' | 'penalised' | 'mde' | 'mde_exact',          -- 'mde', 'mde_exact': validation :=
+          tau := 1.0, validation := NULL, k := NULL) -> histogram STRUCT       -- a histogram of held-out points
 rp_l1_distance(a, b, at := 'finer' | 'coarser') -> DOUBLE                   -- the L1 distance of two densities
 rp_l1_parts(a, b, at := ...) -> TABLE(label, depth, volume, density_a, density_b, contribution, remainder)
 rp_to_blob(h) -> BLOB, rp_from_blob(b) -> histogram STRUCT, rp_merge_states(a BLOB, b BLOB) -> BLOB

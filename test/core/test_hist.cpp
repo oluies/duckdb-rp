@@ -9,6 +9,9 @@
 #include <map>
 #include <cmath>
 #include <random>
+#include <fstream>
+#include <sstream>
+#include <cstring>
 #include <set>
 #include <string>
 #include <vector>
@@ -881,6 +884,105 @@ void TestMde() {
 	(void)hi;
 }
 
+//! "label:count label:count ..." after a line's first word.
+std::vector<rp::Leaf> ParseLeaves(const std::string &line) {
+	std::vector<rp::Leaf> out;
+	std::istringstream in(line.substr(line.find(' ') + 1));
+	std::string tok;
+	while (in >> tok) {
+		const auto colon = tok.find(':');
+		out.push_back(rp::Leaf {Label {0, std::stoull(tok.substr(0, colon))}, std::stoull(tok.substr(colon + 1))});
+	}
+	return out;
+}
+
+void TestMdeExactVectors() {
+	// SparkDensityTree v0.2.0's Selection.search (LeastCount, P, no floor, xi 0.1, eps0 0.001, Dbar = dbarFor) on 200
+	// random 1-D cases, written by the Scala (test/core/data/mde_exact_vectors.txt): the same states scored (U), the
+	// same state chosen, the same leaves, and Dbar computed here to the same double
+	std::ifstream file("test/core/data/mde_exact_vectors.txt");
+	CHECK(file.good());
+	std::string header, stored, kappa, chosen;
+	int cases = 0, same_u = 0, same_theta = 0, same_leaves = 0, same_dbar = 0;
+	while (std::getline(file, header)) {
+		if (header.rfind("case ", 0) != 0) {
+			continue;
+		}
+		std::getline(file, stored);
+		std::getline(file, kappa);
+		std::getline(file, chosen);
+		std::istringstream in(header);
+		std::string word, u_list;
+		int d = 0, k = 0;
+		uint64_t n_prime = 0, phin = 0, steps = 0, theta = 0, rounds = 0;
+		int64_t dbar_bits = 0;
+		while (in >> word) {
+			if (word == "d")
+				in >> d;
+			else if (word == "nprime")
+				in >> n_prime;
+			else if (word == "phin")
+				in >> phin;
+			else if (word == "k")
+				in >> k;
+			else if (word == "dbar")
+				in >> dbar_bits;
+			else if (word == "steps")
+				in >> steps;
+			else if (word == "theta")
+				in >> theta;
+			else if (word == "rounds")
+				in >> rounds;
+			else if (word == "u")
+				in >> u_list;
+		}
+		double lo[1] = {0}, hi[1] = {1};
+		rp::Histogram h;
+		h.paving = Paving::Make(lo, hi, 1, d);
+		h.leaves = ParseLeaves(stored);
+		h.n = n_prime;
+		rp::Validation v;
+		for (const auto &kv : ParseLeaves(kappa)) {
+			v.cells.push_back(rp::Cell {kv.label, kv.count});
+		}
+		v.n = phin;
+		double dbar;
+		std::memcpy(&dbar, &dbar_bits, sizeof dbar);
+		rp::MdeExactParams params;
+		params.k = k;
+		params.dbar = dbar;
+		const auto got = rp::SelectMdeExact(h, v, params);
+		std::vector<size_t> want_u;
+		std::istringstream us(u_list);
+		for (std::string t; std::getline(us, t, ',');) {
+			want_u.push_back(std::stoull(t));
+		}
+		std::string got_leaves, want_leaves;
+		auto sorted = got.leaves; // the vectors list leaves by label (heap code); rp gives them left to right
+		std::sort(sorted.begin(), sorted.end(), [](const rp::Leaf &a, const rp::Leaf &b) { return a.label < b.label; });
+		for (const auto &l : sorted) {
+			got_leaves += std::to_string(l.label.lo) + ":" + std::to_string(l.count) + " ";
+		}
+		for (const auto &l : ParseLeaves(chosen)) {
+			want_leaves += std::to_string(l.label.lo) + ":" + std::to_string(l.count) + " ";
+		}
+		cases++;
+		same_u += got.scored == want_u;
+		same_theta += got.step == theta;
+		same_leaves += got_leaves == want_leaves;
+		same_dbar += rp::MdeDbar(steps + 1, phin, 20) == dbar;
+	}
+	CHECK(cases == 200);
+	CHECK(same_u == cases);
+	CHECK(same_theta == cases);
+	CHECK(same_leaves == cases);
+	CHECK(same_dbar == cases);
+	if (same_u != cases || same_theta != cases || same_leaves != cases || same_dbar != cases) {
+		std::printf("mde_exact vectors: %d cases, U %d, theta %d, leaves %d, Dbar %d\n", cases, same_u, same_theta,
+		            same_leaves, same_dbar);
+	}
+}
+
 void TestCoarsenAgainstNaive() {
 	// random histograms at D = 40 (every label fits 64 bits: the coarsener's flat table) and D = 100, where a pair of
 	// points that part only at depth about 80 forces leaves below depth 63 (its fallback map); SEB and SPC. SPC
@@ -1043,6 +1145,7 @@ void RunHistTests() {
 	TestCoarsenAgainstNaive();
 	TestSelectShortcuts();
 	TestMde();
+	TestMdeExactVectors();
 	TestSortedOrder();
 	TestAbsorbParallel();
 }

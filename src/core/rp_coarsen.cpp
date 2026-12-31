@@ -294,7 +294,7 @@ SelectMethod ParseSelectMethod(const std::string &name) {
 	if (lower == "penalised" || lower == "penalized" || lower == "pl") {
 		return SelectMethod::PENALISED;
 	}
-	throw Error("rp: method must be 'loocv', 'penalised' or 'mde', not '" + name + "'");
+	throw Error("rp: method must be 'loocv', 'penalised', 'mde' or 'mde_exact', not '" + name + "'");
 }
 
 size_t SelectStep(const std::vector<PathStep> &path, SelectMethod method) {

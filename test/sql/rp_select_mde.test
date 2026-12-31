@@ -71,7 +71,36 @@ SELECT rp_select(tr.h, method := 'mde', validation := (SELECT rp_histogram(x, [0
 ----
 needs its cells
 
-statement error
-SELECT rp_select(tr.h, method := 'mde', validation := va.h, k := NULL) FROM tr, va;
+# k := NULL is the method's default (10 for 'mde')
+query I
+SELECT rp_select(tr.h, method := 'mde', validation := va.h, k := NULL) = rp_select(tr.h, method := 'mde', validation := va.h, k := 10)
+FROM tr, va;
 ----
-k must not be NULL
+true
+
+# 'mde_exact': SparkDensityTree v0.2.0's exact gap search on its backtrack path (the core tests replay 200 of its
+# own cases). On a smaller sample (its cost grows with the square of the states scored): a state of the path, a valid
+# histogram, k defaulting to 16; xi and eps0 are the settling test's
+statement ok
+CREATE TABLE trs AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16, threshold := 5) AS h FROM pts WHERE i < 6000 AND i % 4 <> 0;
+
+statement ok
+CREATE TABLE vas AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16, threshold := 5) AS h FROM pts WHERE i < 6000 AND i % 4 = 0;
+
+query IIIII
+SELECT len(m.leaves) < len(trs.h.leaves), len(m.leaves) > 1, rp_from_blob(rp_to_blob(m)).n = trs.h.n,
+       m = rp_select(trs.h, method := 'MDE_EXACT', validation := vas.h, k := 16, xi := 0.1, eps0 := 0.001),
+       len(m.leaves)
+FROM trs, vas, (SELECT rp_select(trs.h, method := 'mde_exact', validation := vas.h) AS m FROM trs, vas);
+----
+true	true	true	true	242
+
+statement error
+SELECT rp_select(h, method := 'mde_exact') FROM tr;
+----
+needs validation
+
+statement error
+SELECT rp_select(trs.h, method := 'mde_exact', validation := vas.h, k := 1) FROM trs, vas;
+----
+k >= 2

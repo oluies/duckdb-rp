@@ -150,7 +150,7 @@ histogram (step 0) to the root. Each step merges the cherry of least priority. `
 
 ## rp_select
 
-`rp_select(h, method := 'loocv', tau := 1.0, validation := NULL, k := 10)`: the state on the path with the least
+`rp_select(h, method := 'loocv', tau := 1.0, validation := NULL, k := NULL, xi := 0.1, eps0 := 0.001)`: the state on the path with the least
 `loocv_score` (`'loocv'`), the greatest `loglik - penalty` (`'penalised'`), or the minimum distance estimate
 (`'mde'`). It keeps the cells, if `h` has them.
 
@@ -175,6 +175,17 @@ SELECT rp_select(t.h, method := 'mde', validation := v.h) AS h FROM train t, val
 number of leaves of `h`. It picks the same states as the examples notebook's Python port of `getMDE` (checked
 in every example); how those compare with the published runs is in the README's tables. It stops on an
 interrupt at any stage.
+
+`'mde_exact'` is SparkDensityTree v0.2.0's exact gap search (`l1mde/refined` `Selection.search`), what the book
+proves. It walks v0.2.0's own backtrack path, merging the cherry of least count (ties to the least label, which
+can order ties differently from `rp_coarsening_path`), scores `k` states spaced by arc length in $L_1$ (default
+16), then splits each gap between scored states at its arc midpoint while half its arc exceeds
+`max(xi · low, eps0)` (`xi := 0.1`, `eps0 := 0.001`), where `low` is the two ends' scores less twice a deviation
+bound fixed from the path's length and the validation count. Every score and test is exact integer arithmetic, and
+the state chosen has the least exact score over all the states scored. It takes the same `validation :=` histogram
+as `'mde'`. Its cost grows with the square of the states scored, so it suits histograms of thousands of leaves
+more than millions. rp's core tests replay 200 cases written by v0.2.0's own code (the same states scored and
+chosen, the same leaves). `k := NULL` means each method's default (10 for `'mde'`, 16 for `'mde_exact'`).
 
 ## rp_l1_distance, rp_l1_parts
 
