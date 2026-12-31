@@ -1,6 +1,8 @@
 // Priorities and the top-down tree build from the (label_D, count) table (rp_hist.hpp).
 #include "rp_hist.hpp"
 
+#include "rp_axisrule.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -533,9 +535,25 @@ static void CheckCells(const std::vector<Cell> &cells, int max_depth, uint64_t n
 	CheckTotal(sum, n);
 }
 
+//! The axis rule: labels of nodes above depth D, strictly increasing, axes in 0 .. d-1.
+static void CheckRule(const Histogram &h) {
+	for (size_t i = 0; i < h.rule.size(); i++) {
+		const auto &e = h.rule[i];
+		if (e.first.IsZero() || e.first.Depth() >= h.paving.depth || (i > 0 && !(h.rule[i - 1].first < e.first))) {
+			throw Error("rp: rule labels must be distinct, sorted and above depth D");
+		}
+		if (e.second < 0 || e.second >= h.paving.d) {
+			throw Error("rp: rule axis " + std::to_string(e.second) + " is not in 0 .. dim - 1");
+		}
+	}
+}
+
 void Validate(const Histogram &h) {
 	if (std::isnan(h.params.threshold)) {
 		throw Error("rp: threshold must not be NaN");
+	}
+	if (!h.rule.empty()) { // depth-D cells are rho_0's: they do not tile a rule's leaves
+		throw Error("rp: a histogram with an axis rule keeps no cells");
 	}
 	CheckCells(h.cells, h.paving.depth, h.n);
 	CheckLeaves(h.cells, h.leaves, h.paving.depth);
@@ -545,6 +563,7 @@ void ValidateTree(const Histogram &h) {
 	if (std::isnan(h.params.threshold)) {
 		throw Error("rp: threshold must not be NaN");
 	}
+	CheckRule(h);
 	uint64_t sum = 0;
 	for (size_t j = 0; j < h.leaves.size(); j++) {
 		CheckLeafInOrder(h.leaves, j, h.paving.depth);
@@ -563,6 +582,14 @@ LeafIndex::LeafIndex(const Histogram &h) : h_(h) {
 	for (const auto &leaf : h.leaves) {
 		starts_.push_back(leaf.label.Shl(h.paving.depth - leaf.Depth()));
 	}
+	rule_.reserve(h.rule.size());
+	for (const auto &e : h.rule) {
+		rule_.emplace(e.first, e.second);
+	}
+}
+
+bool LeafIndex::Locate(const double *x, double *work, Label *out) const {
+	return h_.rule.empty() ? CellOf(h_.paving, x, work, out) : CellOfRule(h_.paving, rule_, x, work, out);
 }
 
 int64_t LeafIndex::Find(const Label &cell) const {
@@ -582,7 +609,7 @@ bool DensityAt(const Histogram &h, const LeafIndex &index, const double *x, doub
 		}
 	}
 	Label cell;
-	int64_t i = rp::CellOf(h.paving, x, work, &cell) ? index.Find(cell) : -1;
+	int64_t i = index.Locate(x, work, &cell) ? index.Find(cell) : -1;
 	*out = i < 0 ? 0.0 : h.Density(h.leaves[size_t(i)]);
 	return true;
 }
@@ -610,6 +637,9 @@ static std::vector<Cell> MergeCells(const std::vector<Cell> &a, const std::vecto
 Histogram MergeHistograms(const Histogram &a, const Histogram &b, const Interrupted &interrupted) {
 	if (!a.paving.SameGeometry(b.paving)) {
 		throw Error("rp: histograms to merge need the same root box (lo, hi) and depth D");
+	}
+	if (!a.has_cells || !b.has_cells) {
+		throw Error("rp: histograms to merge need their cells (keep_cells := true, axes := 'widest')");
 	}
 	if (a.params.priority != b.params.priority || a.params.threshold != b.params.threshold) {
 		throw Error("rp: histograms to merge need the same priority and threshold");

@@ -6,9 +6,10 @@
 
 namespace {
 
-enum Field : idx_t { DIM, MAX_DEPTH, LO, HI, PRIORITY, THRESHOLD, N, N_SKIPPED, CELLS, LEAVES, FIELD_COUNT };
+enum Field : idx_t { DIM, MAX_DEPTH, LO, HI, PRIORITY, THRESHOLD, N, N_SKIPPED, CELLS, LEAVES, RULE, FIELD_COUNT };
 enum CellField : idx_t { CELL_LABEL, CELL_COUNT };
 enum LeafField : idx_t { LEAF_LABEL, LEAF_DEPTH, LEAF_COUNT, LEAF_VOLUME, LEAF_DENSITY };
+enum RuleField : idx_t { RULE_LABEL, RULE_AXIS };
 
 duckdb_logical_type Type(duckdb_type t) {
 	return duckdb_create_logical_type(t);
@@ -70,6 +71,29 @@ struct PairColumns {
 	}
 };
 
+//! The (label, axis) columns of a rule list, fetched once for a loop over its entries.
+struct RuleColumns {
+	const uint64_t *valid_s, *valid_l, *valid_a;
+	const duckdb_uhugeint *labels;
+	const uint8_t *axes;
+
+	explicit RuleColumns(duckdb_vector s) {
+		duckdb_vector l = duckdb_struct_vector_get_child(s, RULE_LABEL),
+		              a = duckdb_struct_vector_get_child(s, RULE_AXIS);
+		valid_s = duckdb_vector_get_validity(s);
+		valid_l = duckdb_vector_get_validity(l);
+		valid_a = duckdb_vector_get_validity(a);
+		labels = static_cast<const duckdb_uhugeint *>(duckdb_vector_get_data(l));
+		axes = static_cast<const uint8_t *>(duckdb_vector_get_data(a));
+	}
+	bool Present(idx_t j) const {
+		return Valid(valid_s, j) && Valid(valid_l, j) && Valid(valid_a, j);
+	}
+	std::pair<rp::Label, int> Entry(idx_t j) const {
+		return {rp::Label {labels[j].upper, labels[j].lower}, int(axes[j])};
+	}
+};
+
 //! Appends a list of `len` elements at `row`; returns the child offset of its first element.
 idx_t AppendList(duckdb_vector list, idx_t row, idx_t len) {
 	const idx_t offset = duckdb_list_vector_get_size(list);
@@ -116,6 +140,37 @@ void WriteLeaves(duckdb_vector list, idx_t row, const rp::Histogram &h) {
 		Data<double>(Child(s, LEAF_VOLUME))[offset + i] = h.Volume(leaf);
 		Data<double>(Child(s, LEAF_DENSITY))[offset + i] = h.Density(leaf);
 	}
+}
+
+//! The axis rule; NULL when empty (no rule: rho_0's axis everywhere), so it reads like a STRUCT stored before rules.
+void WriteRule(duckdb_vector list, idx_t row, const rp::Histogram &h) {
+	const idx_t offset = AppendList(list, row, h.rule.size());
+	duckdb_vector s = duckdb_list_vector_get_child(list);
+	for (idx_t i = 0; i < h.rule.size(); i++) {
+		WriteLabel(Child(s, RULE_LABEL), offset + i, h.rule[i].first);
+		Data<uint8_t>(Child(s, RULE_AXIS))[offset + i] = uint8_t(h.rule[i].second);
+	}
+	if (h.rule.empty()) {
+		SetRowNull(list, row);
+	}
+}
+
+//! The axis rule of a row: NULL or empty is no rule. Throws on a NULL entry, label or axis.
+std::vector<std::pair<rp::Label, int>> ReadRule(duckdb_vector list, idx_t row) {
+	std::vector<std::pair<rp::Label, int>> out;
+	if (rp_row_is_null(list, row)) {
+		return out;
+	}
+	const auto e = Data<duckdb_list_entry>(list)[row];
+	const RuleColumns cols(duckdb_list_vector_get_child(list));
+	out.reserve(e.length);
+	for (idx_t i = 0; i < e.length; i++) {
+		if (!cols.Present(e.offset + i)) {
+			throw rp::Error("rp: histogram field rule has a NULL entry");
+		}
+		out.push_back(cols.Entry(e.offset + i));
+	}
+	return out;
 }
 
 //! A LIST(DOUBLE) field of a row; throws on NULLs.
@@ -206,12 +261,17 @@ void rp_write_leaf_list(duckdb_vector list, idx_t row, const rp::Histogram &h) {
 	WriteLeaves(list, row, h);
 }
 
+duckdb_logical_type rp_rule_list_type() {
+	return List(Struct({Type(DUCKDB_TYPE_UHUGEINT), Type(DUCKDB_TYPE_UTINYINT)}, {"label", "axis"}));
+}
+
 duckdb_logical_type rp_histogram_type() {
 	auto cell = Struct({Type(DUCKDB_TYPE_UHUGEINT), Type(DUCKDB_TYPE_BIGINT)}, {"label", "count"});
-	return Struct({Type(DUCKDB_TYPE_INTEGER), Type(DUCKDB_TYPE_INTEGER), List(Type(DUCKDB_TYPE_DOUBLE)),
-	               List(Type(DUCKDB_TYPE_DOUBLE)), Type(DUCKDB_TYPE_VARCHAR), Type(DUCKDB_TYPE_DOUBLE),
-	               Type(DUCKDB_TYPE_BIGINT), Type(DUCKDB_TYPE_BIGINT), List(cell), rp_leaf_list_type()},
-	              {"dim", "max_depth", "lo", "hi", "priority", "threshold", "n", "n_skipped", "cells", "leaves"});
+	return Struct(
+	    {Type(DUCKDB_TYPE_INTEGER), Type(DUCKDB_TYPE_INTEGER), List(Type(DUCKDB_TYPE_DOUBLE)),
+	     List(Type(DUCKDB_TYPE_DOUBLE)), Type(DUCKDB_TYPE_VARCHAR), Type(DUCKDB_TYPE_DOUBLE), Type(DUCKDB_TYPE_BIGINT),
+	     Type(DUCKDB_TYPE_BIGINT), List(cell), rp_leaf_list_type(), rp_rule_list_type()},
+	    {"dim", "max_depth", "lo", "hi", "priority", "threshold", "n", "n_skipped", "cells", "leaves", "rule"});
 }
 
 void rp_write_histogram(duckdb_vector out, idx_t row, const rp::Histogram &h) {
@@ -228,10 +288,11 @@ void rp_write_histogram(duckdb_vector out, idx_t row, const rp::Histogram &h) {
 		SetRowNull(Child(out, CELLS), row);
 	}
 	WriteLeaves(Child(out, LEAVES), row, h);
+	WriteRule(Child(out, RULE), row, h);
 }
 
 void rp_write_histogram_null(duckdb_vector out, idx_t row) {
-	for (idx_t f : {LO, HI, CELLS, LEAVES}) {
+	for (idx_t f : {LO, HI, CELLS, LEAVES, RULE}) {
 		AppendList(Child(out, f), row, 0); // empty entries keep the later rows' list offsets in order
 	}
 	// every field NULL too, as DuckDB's own NULL STRUCTs have: h.field reads the child alone, and rp_density's
@@ -253,6 +314,7 @@ rp::Histogram ReadTree(duckdb_vector in, idx_t row) {
 	h.n = uint64_t(ReadCount(in, row, N, "n"));
 	h.skipped = uint64_t(ReadCount(in, row, N_SKIPPED, "n_skipped"));
 	h.leaves = ReadPairs<rp::Leaf>(Child(in, LEAVES), row, LEAF_COUNT, "leaves");
+	h.rule = ReadRule(Child(in, RULE), row);
 	return h;
 }
 
@@ -315,6 +377,24 @@ bool PairsEqual(duckdb_vector list, idx_t row, idx_t count_field, const std::vec
 	return true;
 }
 
+//! NULL or empty matches no rule; NULL entries match nothing.
+bool RuleEqual(duckdb_vector list, idx_t row, const std::vector<std::pair<rp::Label, int>> &rule) {
+	if (rp_row_is_null(list, row)) {
+		return rule.empty();
+	}
+	const auto e = Data<duckdb_list_entry>(list)[row];
+	if (e.length != rule.size()) {
+		return false;
+	}
+	const RuleColumns cols(duckdb_list_vector_get_child(list));
+	for (idx_t i = 0; i < e.length; i++) {
+		if (!cols.Present(e.offset + i) || cols.Entry(e.offset + i) != rule[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+
 template <class T>
 bool ScalarEqual(duckdb_vector v, idx_t row, T expected) {
 	return !rp_row_is_null(v, row) && Data<T>(v)[row] == expected;
@@ -339,7 +419,8 @@ bool HeaderEqual(duckdb_vector in, idx_t row, const rp::Histogram &h) {
 
 bool rp_histogram_row_same_tree(duckdb_vector in, idx_t row, const rp::Histogram &h) {
 	return !rp_row_is_null(in, row) && HeaderEqual(in, row, h) && DoublesEqual(Child(in, LO), row, h.paving.lo) &&
-	       DoublesEqual(Child(in, HI), row, h.paving.hi) && PairsEqual(Child(in, LEAVES), row, LEAF_COUNT, h.leaves);
+	       DoublesEqual(Child(in, HI), row, h.paving.hi) && PairsEqual(Child(in, LEAVES), row, LEAF_COUNT, h.leaves) &&
+	       RuleEqual(Child(in, RULE), row, h.rule);
 }
 
 bool rp_histogram_header_equals(duckdb_vector in, idx_t row, const rp::Histogram &h) {

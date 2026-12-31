@@ -132,6 +132,10 @@ rp::Validation ValidationOf(const rp::Histogram &h, Vector &hv, idx_t row) {
 		throw InvalidInputException(
 		    "rp_select: method 'mde' or 'mde_exact' needs validation := a histogram of the validation points");
 	}
+	if (!h.rule.empty()) { // the validation cells are rho_0's depth-D cells, not boxes of h's rule
+		throw InvalidInputException("rp_select: method 'mde' or 'mde_exact' needs a histogram made with axes := "
+		                            "'widest'");
+	}
 	const auto v = ReadHistogram(hv, row);
 	if (v.paving.d != h.paving.d || v.paving.depth != h.paving.depth || v.paving.lo != h.paving.lo ||
 	    v.paving.hi != h.paving.hi) {

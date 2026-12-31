@@ -72,8 +72,8 @@ void Init(duckdb_init_info info) {
 	duckdb_scalar_function_init_set_state(info, new LocalState(), [](void *p) { delete static_cast<LocalState *>(p); });
 }
 
-//! The histogram STRUCT's ten fields; cells is the ninth (rp_struct.hpp)
-constexpr idx_t kFields = 10, kCells = 8;
+//! The histogram STRUCT's eleven fields; cells is the ninth (rp_struct.hpp)
+constexpr idx_t kFields = 11, kCells = 8;
 
 struct Args {
 	duckdb_vector h, x;

@@ -24,6 +24,7 @@ set(EXTENSION_SOURCES
     src/core/rp_coarsen.cpp
     src/core/rp_mde.cpp
     src/core/rp_mde_exact.cpp
+    src/core/rp_axisrule.cpp
     src/core/rp_distance.cpp
     src/core/rp_rootbox.cpp
     # bindings on the stable C API (duckdb.h)

@@ -11,13 +11,16 @@ All histogram-valued functions return or take one STRUCT:
 STRUCT(dim INTEGER, max_depth INTEGER, lo DOUBLE[], hi DOUBLE[], priority VARCHAR, threshold DOUBLE,
        n BIGINT, n_skipped BIGINT,
        cells  STRUCT(label UHUGEINT, count BIGINT)[],
-       leaves STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[])
+       leaves STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[],
+       rule   STRUCT(label UHUGEINT, axis UTINYINT)[])
 ```
 
 `cells` are the depth-D counts (the sufficient statistic), and `leaves` are the tree. (`dim` and `max_depth` stand
 for d and D: DuckDB STRUCT field names are case-insensitive.) Functions that take a histogram validate it:
 leaves must partition the cells, and counts must add up. `cells` is NULL in a histogram made with
-`keep_cells := false`; then only the tree is checked.
+`keep_cells := false`; then only the tree is checked. `rule` is NULL except in a histogram made with
+`axes := 'data'` (below). A histogram stored before `rule` existed (ten fields) is still accepted by every function,
+as one with no rule.
 
 ## rp_cell
 
@@ -60,7 +63,8 @@ D must stay at most 127, so on a wide hull in many dimensions `unit_depth` alone
 
 ## rp_histogram
 
-`rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL, keep_cells := true)`: the aggregate. `priority` is `'seb'` (split
+`rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL, keep_cells := true, axes := 'widest',
+guard := 1, noise := 9)`: the aggregate. `priority` is `'seb'` (split
 while count > threshold, default 10) or `'spc'` (split while count > n/2 or
 (1 - count/n) · vol/root_vol > threshold, default 0.001). `lo`, `hi`, `D`, `priority`, `threshold` and
 `keep_cells` must be constants. It returns NULL for no rows (or only NULL rows). Rows that all fall outside the box give a histogram
@@ -70,6 +74,23 @@ with `n = 0`, no cells and no leaves, which keeps `n_skipped`, so merges count e
 `rp_leaves`, `rp_coarsening_path` and `rp_select` give the same results. `rp_to_blob` fails, because storing and
 merging need the cells. Use it when there are many distinct cells and you will not merge: at 10⁸ cells the peak
 memory of the aggregate fell from 12.5 GB to 8.4 GB.
+
+`axes := 'data'` lets the data choose each node's split axis (an axis-rule paving, [NOTES.md](https://github.com/oluies/duckdb-rp/blob/main/NOTES.md),
+Section 21; SparkDensityTree v0.2.0's `AxisRule`). A node is split, as with SEB, while it holds more than `threshold`
+points and lies above depth D, along the axis whose two halves' counts differ most. Only axes that keep every side
+within `2^guard` of the widest are eligible, and the default axis (the first widest side) is kept unless the better
+axis' gain passes the noise gate, `gap^2 > noise * count`. The histogram stores the nodes whose axis differs from the
+default in `rule`; `rp_density`, `rp_density_scan`, `rp_leaves`, the coarsening path and `rp_select` with
+`'loocv'` or `'penalised'` follow it. It needs `priority := 'seb'` and keys of at most 127 bits (about
+`D + d * (guard + 1) <= 127`), and it keeps no cells: `rp_to_blob` and merging fail, `rp_select` with `'mde'` or
+`'mde_exact'` fails (its validation cells lie on the default paving), and `rp_l1_distance` and `rp_l1_parts` need
+both histograms to have the same rule. `rp_histogram_stream` has no `axes` yet.
+
+```sql
+-- the structure is on y, the noise on x: the root is cut along y, not x
+SELECT rp_histogram(x, [0, 0], [1, 1], 30, threshold := 50, axes := 'data', guard := 2).rule[1] FROM points;
+-- {'label': 1, 'axis': 1}
+```
 
 At depth D a leaf can hold more points than the rule allows, because it cannot be split further: rp keeps it as a
 leaf, where SparkDensityTree v0.2.0 stops with an error (its CHANGES-2026, fix 6). `rp_overfull(h) -> BIGINT`

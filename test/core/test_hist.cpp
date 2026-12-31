@@ -1,6 +1,7 @@
 // Core tests of the histogram: split rules, the top-down build, merging, the binary format (no DuckDB).
 // Expected trees are derived by hand; the arithmetic is in the comments.
 #include "check.hpp"
+#include "rp_axisrule.hpp"
 #include "rp_coarsen.hpp"
 #include "rp_mde.hpp"
 #include "rp_hist.hpp"
@@ -14,6 +15,7 @@
 #include <cstring>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 using rp::Cell;
@@ -983,6 +985,122 @@ void TestMdeExactVectors() {
 	}
 }
 
+void TestAxisRuleVectors() {
+	// SparkDensityTree v0.2.0's AxisRule.fitLocal on 60 random point sets in [0, 1)^d (test/core/data/
+	// axis_rule_vectors.txt, tools/vectors/RpAxisRuleGen.scala): each point placed at its cell centre, the keys at
+	// AxisKeyBits, the fit must give the same entries (every split node and its axis) and the same leaf counts
+	std::ifstream file("test/core/data/axis_rule_vectors.txt");
+	CHECK(file.good());
+	std::string header, indices, entries, leaves;
+	int cases = 0, same_entries = 0, same_leaves = 0, moved = 0, located = 0;
+	while (std::getline(file, header)) {
+		if (header.rfind("case ", 0) != 0) {
+			continue;
+		}
+		std::getline(file, indices);
+		std::getline(file, entries);
+		std::getline(file, leaves);
+		std::istringstream in(header);
+		std::string word;
+		int d = 0, depth = 0, g = 1;
+		uint64_t cap = 0, z2 = 0;
+		while (in >> word) {
+			if (word == "d") in >> d;
+			else if (word == "depth") in >> depth;
+			else if (word == "cap") in >> cap;
+			else if (word == "g") in >> g;
+			else if (word == "z2") in >> z2;
+		}
+		std::vector<double> lo(size_t(d), 0.0), hi(size_t(d), 1.0);
+		const Paving pav = Paving::Make(lo.data(), hi.data(), d, depth);
+		const auto bits = rp::AxisKeyBits(pav, g);
+		std::map<Label, uint64_t> counts;
+		std::vector<std::vector<double>> xs;
+		std::istringstream pts(indices.substr(indices.find(' ') + 1));
+		for (std::string point; pts >> point;) {
+			std::vector<double> x;
+			std::istringstream coords(point);
+			for (std::string c; std::getline(coords, c, ',');) {
+				x.push_back((double(std::stoull(c)) + 0.5) / std::ldexp(1.0, depth));
+			}
+			Label key;
+			CHECK(rp::AxisKey(pav, bits, x.data(), &key));
+			counts[key]++;
+			xs.push_back(x);
+		}
+		std::vector<rp::Cell> keys;
+		for (const auto &kv : counts) {
+			keys.push_back(rp::Cell {kv.first, kv.second});
+		}
+		rp::AxisRuleParams params;
+		params.guard = g;
+		params.noise = z2;
+		const auto fit = rp::FitAxisRule(pav, bits, keys, double(cap), params);
+		auto entries_got = fit.entries;
+		std::sort(entries_got.begin(), entries_got.end());
+		std::string got, want;
+		for (const auto &e : entries_got) {
+			got += std::to_string(e.first.lo) + ":" + std::to_string(e.second) + " ";
+		}
+		std::istringstream es(entries.substr(entries.find(' ') + 1));
+		for (std::string tok; es >> tok;) {
+			want += tok + " ";
+		}
+		auto leaves_got = fit.leaves;
+		std::sort(leaves_got.begin(), leaves_got.end(), [](const rp::Leaf &a, const rp::Leaf &b) { return a.label < b.label; });
+		std::string got_l, want_l;
+		for (const auto &l : leaves_got) {
+			got_l += std::to_string(l.label.lo) + ":" + std::to_string(l.count) + " ";
+		}
+		std::istringstream ls(leaves.substr(leaves.find(' ') + 1));
+		for (std::string tok; ls >> tok;) {
+			want_l += tok + " ";
+		}
+		// the histogram of the fit: valid as a tree, and every point located through the rule (CellOfRule, as
+		// rp_density) lands in the leaf the fit counted it in
+		rp::Histogram h;
+		h.paving = pav;
+		h.leaves = fit.leaves;
+		h.rule = fit.rule;
+		h.n = xs.size();
+		h.params.threshold = double(cap);
+		h.DropCells();
+		rp::ValidateTree(h);
+		const rp::LeafIndex index(h);
+		std::vector<uint64_t> tally(h.leaves.size(), 0);
+		std::vector<double> work(2 * size_t(d));
+		std::unordered_map<Label, int, rp::LabelHash> no_rule;
+		for (const auto &x : xs) {
+			Label cell, plain, widest;
+			CHECK(index.Locate(x.data(), work.data(), &cell));
+			const int64_t i = index.Find(cell);
+			CHECK(i >= 0);
+			tally[size_t(std::max<int64_t>(i, 0))]++;
+			CHECK(rp::CellOfRule(pav, no_rule, x.data(), work.data(), &plain));
+			CHECK(rp::CellOf(pav, x.data(), work.data(), &widest));
+			CHECK(plain == widest); // an empty rule is rho_0's paving
+		}
+		bool all = true;
+		for (size_t i = 0; i < h.leaves.size(); i++) {
+			all = all && tally[i] == h.leaves[i].count;
+		}
+		located += all;
+		cases++;
+		same_entries += got == want;
+		same_leaves += got_l == want_l;
+		moved += int(fit.rule.size());
+	}
+	CHECK(cases == 60);
+	CHECK(same_entries == cases);
+	CHECK(same_leaves == cases);
+	CHECK(moved > 1000); // the data moved many cuts off rho_0 (1,955 of 5,459 entries)
+	CHECK(located == cases);
+	if (same_entries != cases || same_leaves != cases) {
+		std::printf("axis rule vectors: %d cases, entries %d, leaves %d, moved %d\n", cases, same_entries, same_leaves,
+		            moved);
+	}
+}
+
 void TestCoarsenAgainstNaive() {
 	// random histograms at D = 40 (every label fits 64 bits: the coarsener's flat table) and D = 100, where a pair of
 	// points that part only at depth about 80 forces leaves below depth 63 (its fallback map); SEB and SPC. SPC
@@ -1143,6 +1261,7 @@ void RunHistTests() {
 	TestFlatMap();
 	TestFlatMapErase();
 	TestCoarsenAgainstNaive();
+	TestAxisRuleVectors();
 	TestSelectShortcuts();
 	TestMde();
 	TestMdeExactVectors();
