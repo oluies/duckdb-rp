@@ -953,3 +953,65 @@ atomic chains) and no floor.
   same state chosen, the same leaves, the same Dbar, all 200. Disabling the settling test leaves U equal in 93.
   `test/sql/rp_select_mde.test` and a `test_interrupt` case.
 - Not ported: `LeastDifference`, atomic chains (P_c), floors, the `fast` float mode.
+
+## 21. Axis-rule pavings: a data-chosen split axis per node (design, not built)
+
+**The problem.** rp splits every node along the first widest side of its own box (`SplitOrder`, the reference's
+`splitOrderToDepth`), so the axis depends on the depth alone: on a cube the axes are cut in turn. In high dimensions
+most of those cuts fall on columns that carry no structure (the anomaly notebook, its noise-column section: "Most
+of those cuts fall on noise columns"), and the depth is spent there.
+
+**SparkDensityTree v0.2.0** (`l1mde/refined/AxisRule.scala`, `ArpCode.scala`; the book's Dfn-AxisRulePaving):
+
+- A split rule rho maps a node (its heap code) to the axis its box is cut along, always at the midpoint. Beyond its
+  entries the default rho_0 applies: the first widest side of the node's own box, ties to the lowest index, which is
+  rp's rule today.
+- `fit` builds rho top-down from the training points and freezes it: a node is split iff it holds more than the cap
+  (the SEB count limit) and lies above depth D, as the tree is. Its axis (`choose`): among the admissible axes, the
+  one whose halves differ most in count, |a - b| compared exactly (the log-likelihood gain of a split increases in
+  |a - b| at a fixed count); ties to the longest side, then the lowest index.
+- The noise gate keeps rho_0's axis unless `(|a - b|_best - |a - b|_rho0)^2 > z2 c`, in integers; `z2 = 9` is three
+  standard deviations of one `a - b` at a flat node.
+- The aspect guard g >= 1 admits axis j only if afterwards no side is more than `2^g` times another
+  (`s_j - 1 >= max_k s_k - g` in side exponents); rho_0's axis is always admissible, so the fallback is legal.
+- The fit is a function of integer counts per (node, axis, half) and a fixed tie order: it does not depend on how the
+  points are partitioned. Its sufficient statistic is a per-axis index map (Lem-ARPStatistic, `ArpCode.IndexMap`):
+  each point's cell index along every axis at a fixed resolution, counted; maps add over batches, and the fit from
+  the map equals the fit from the points.
+- Labels are path codes under the rule: the p-th cut reads one bit of the index of the axis the rule names there.
+  Two rules give one path code to different cells, so histograms under different rules are compared only through
+  per-axis keys (`ArpKey`) or by restriction, never by label.
+
+**What it would mean for rp.**
+
+1. *The aggregate keeps the index map, not path labels.* `rp_histogram(..., axes := 'data', guard := 1, noise := 9)`:
+   each point's key is its cell index along every axis at A bits, A = `min(D, floor((D + sum_i (s_j - s_i)) / d) +
+   g)` per axis (E5; on a cube `floor(D / d) + g`), counted like cells today (the dense array, the flat table, the
+   parallel merge all apply: a key is a fixed-width integer). Combine adds maps, so the parallel aggregate stays
+   exact. Finalize fits the rule from the map top-down (the SEB splits with the chosen axes), then labels each key
+   under the rule and builds the tree as now. The key needs d·A bits: `D + d g` on a cube, under 128 for D + d g <=
+   127 (D = 100, d = 10, g = 2: 120). Wider keys need the BLOB labels of Section 1's TODO.
+2. *The STRUCT gains the rule.* A field `rule STRUCT(label UHUGEINT, axis UTINYINT)[]`: one entry per internal node
+   whose axis is not rho_0's (the "cuts the data moved"; nodes not listed follow rho_0), NULL or empty for today's
+   histograms. Labels keep their meaning under the rule; depth, volume and density do not depend on it (a cell's
+   volume is the root's times `2^-depth` whatever the axes), so `rp_leaves`, the coarsening path, `rp_select` and
+   both MDEs work unchanged on labels.
+3. *Point location reads the rule.* `rp_cell(x, h)` (a new form), `rp_density` and `rp_density_scan` descend from
+   the root taking each node's axis from the rule (O(depth) map lookups) instead of one split order per depth.
+4. *Blob format version 2.* The rule after the leaves; version 1 blobs read as rho_0 everywhere. Merging two states
+   (`rp_merge_states`) under different rules is not a label merge: either keep the index map in the blob (exact:
+   add the maps, fit again) or refuse different rules. Keeping the map is what makes merging exact, as for cells.
+5. *Distances.* `rp_l1_distance` and `rp_l1_parts` need the two histograms' cells on one paving: equal rules (or both
+   rho_0) as today; different rules through per-axis keys (`ArpKey` meets), later.
+6. *Not in the first version:* `rp_histogram_stream` (its GROUP BY would group index keys instead of labels; the
+   fit then runs on the grouped map), SPC (the fit is defined with the count cap), the canonical tree and union
+   search (`ArpCode` E4, `UnionSearch.scala`).
+
+**Checks, when built.** v0.2.0 ships no ProveDog vectors for the axis rule yet (`docs/TRACEABILITY.md`), so as for
+`mde_exact`: run its `AxisRule.fitLocal` on random point sets through sbt (`tools/vectors/`), write the entries and
+the leaves, and replay them in a core test; with `axes := 'widest'` everything must stay byte for byte as today.
+The anomaly notebook's noise-column section is the place to show the effect.
+
+**Open, for the user.** The parameter names (`axes := 'data'`, `guard`, `noise`); whether `rp_histogram` keeps
+`axes := 'widest'` as its default (yes, proposed); whether blobs keep the index map (exact merges, larger blobs) or
+only the rule (smaller, no merging across rules); and the size limit `D + d g <= 127` until wider labels exist.
