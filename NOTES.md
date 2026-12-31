@@ -953,6 +953,7 @@ atomic chains) and no floor.
   same state chosen, the same leaves, the same Dbar, all 200. Disabling the settling test leaves U equal in 93.
   `test/sql/rp_select_mde.test` and a `test_interrupt` case.
 - Not ported: `LeastDifference`, atomic chains (P_c), floors, the `fast` float mode.
+
 ## 21. Axis-rule pavings: a data-chosen split axis per node (design, not built)
 
 **The problem.** rp splits every node along the first widest side of its own box (`SplitOrder`, the reference's
