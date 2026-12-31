@@ -115,7 +115,7 @@ true
 statement error
 SELECT rp_select(h, method := 'aic') FROM h;
 ----
-method must be 'loocv', 'penalised' or 'mde'
+method must be 'loocv', 'penalised', 'mde' or 'mde_exact'
 
 statement error
 SELECT * FROM rp_coarsening_path((SELECT h FROM h), tau := 0);

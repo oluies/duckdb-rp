@@ -44,4 +44,33 @@ struct MdeChoice {
 MdeChoice SelectMde(const Histogram &h, const std::vector<PathStep> &path, const Validation &validation, int k,
                     const Interrupted &interrupted = nullptr);
 
+//! The exact gap search's parameters (SparkDensityTree v0.2.0's defaults): k states in the first round, the settling
+//! test's xi and eps0, and Dbar (negative: MdeDbar from the path's states and the validation points, delta 1/20).
+struct MdeExactParams {
+	int k = 16;
+	double xi = 0.1;
+	double eps0 = 0.001;
+	double dbar = -1;
+};
+
+//! The state chosen on the backtrack path P (`step` steps from the histogram), its leaves, the states scored (U)
+//! and the rounds taken.
+struct MdeExactChoice {
+	size_t step = 0;
+	std::vector<Leaf> leaves;
+	std::vector<size_t> scored;
+	size_t rounds = 0;
+};
+
+//! SparkDensityTree v0.2.0's exact gap search (l1mde/refined Selection.search; NOTES.md, Section 20, algorithm 2)
+//! on its backtrack path P (least count, ties to the least label), without a floor: states spaced by arc length,
+//! each unsettled gap split at its midpoint while arc_J / 2 > max(xi low_J, eps0), every score and test exact, and
+//! the least exact score over the states scored. Validation cells may be at any depth inside h's leaves' paving.
+MdeExactChoice SelectMdeExact(const Histogram &h, const Validation &validation, const MdeExactParams &params,
+                              const Interrupted &interrupted = nullptr);
+
+//! Dbar fixed before the validation points are read (Selection.dbarFor): sqrt(log(2 states^2 delta_inv) / (2 phin)),
+//! moved up four ulps.
+double MdeDbar(size_t states, uint64_t phin, uint64_t delta_inv);
+
 } // namespace rp

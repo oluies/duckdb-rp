@@ -867,7 +867,7 @@ histogram at bind. Keep `rp_density` (the macro) as the default either way.
   init), and a prepared statement now reads the histogram as it is when it executes. The global state overrides
   `MaxThreads()`: its default, 1, would run the whole pipeline on one thread (7.5-10.4 s here).
 
-## 20. Minimum distance (MDE) selection in rp (algorithm 1 built)
+## 20. Minimum distance (MDE) selection in rp (algorithms 1 and 2 built)
 
 `rp_select` chooses a state on the coarsening path by LOO-CV or penalised likelihood. The paper's own method, and
 the one SparkDensityTree certifies, is the L1 minimum distance estimate: score candidate states against held-out
@@ -932,3 +932,24 @@ used; 2 is what the book proves), and whether the validation histogram should in
   (by leftmost depth-D cell, then ancestor first), a stack of open ancestors giving each node's parent, inherited
   densities and remaining volume, and the sorted validation cells walked with it. 1.08M leaves, 2.5M validation
   cells: 22.8-23.7 s to 7.6-8.1 s (benchmark/HISTORY.md).
+
+**Built (2026-12-31): algorithm 2, `rp_select(h, method := 'mde_exact', validation := hv, k := 16, xi := 0.1,
+eps0 := 0.001)`** (`src/core/rp_mde_exact.cpp`), a port of `Selection.search` with `Backtrack.LeastCount`, P (no
+atomic chains) and no floor.
+- Its own path: v0.2.0's backtrack merges the cherry of least count with ties to the least label (`heapOrder` is
+  the heap code), not rp's leftmost-cell tie-break, so ties can be merged in another order than
+  `rp_coarsening_path`'s. Arcs are |a - b| per merge, integers.
+- Atoms are s*'s completion leaves (its stored leaves and the empty children of internal nodes); a state's mass on
+  one is the integer `c 2^(|L| + D - |j|)` (below 2^191, summed in a fixed 256-bit type); scores
+  `|phin S - n' 2^D n_A|` and the settling test (`splitsExact`, with Dbar, xi, eps0 as exact binary fractions) use a
+  small arbitrary-precision integer.
+- Scoring follows the path: a set's mass on every state at once is carried one merge at a time (add the merged
+  node's term, take its children's), the per-set volumes summed bottom-up in path order, so each Yatracos set costs
+  O(atoms + steps), not O(atoms) per state. The first version scored atom by atom per state (|U|^3 atoms): a 4,300-leaf
+  histogram took over 10 minutes; now 16 s for the query.
+- Dbar is `dbarFor` with C++'s `log` and `sqrt` and four `nextafter`s: equal to the Scala's double in all 200 cases.
+- Checks: `TestMdeExactVectors` replays 200 cases written by v0.2.0's own `Selection.search`
+  (`tools/vectors/RpVectorsGen.scala`; `test/core/data/mde_exact_vectors.txt`): the same states scored (U), the
+  same state chosen, the same leaves, the same Dbar, all 200. Disabling the settling test leaves U equal in 93.
+  `test/sql/rp_select_mde.test` and a `test_interrupt` case.
+- Not ported: `LeastDifference`, atomic chains (P_c), floors, the `fast` float mode.

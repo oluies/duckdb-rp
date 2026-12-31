@@ -70,6 +70,19 @@ CASES = [
         query="SELECT len((rp_select(h.h, method := 'mde', validation := v.h, k := 80)).leaves) FROM h, v",
     ),
     Case(
+        name="rp_select, method 'mde_exact'",
+        threads=8,
+        setup=(
+            f"CREATE TABLE p AS SELECT x, row_number() OVER () AS i FROM ({points(20_000, 2)}); "
+            "CREATE TABLE h AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 20, threshold := 5) AS h FROM p "
+            "WHERE i % 4 <> 0; "
+            "CREATE TABLE v AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 20, threshold := 5) AS h FROM p "
+            "WHERE i % 4 = 0"
+        ),
+        # 4k leaves: the exact gap search's rounds and its final scoring (each ordered pair of scored states)
+        query="SELECT len((rp_select(h.h, method := 'mde_exact', validation := v.h)).leaves) FROM h, v",
+    ),
+    Case(
         name="rp_histogram_stream",
         threads=8,
         setup=f"CREATE TABLE p AS {points(6_000_000, 10)}",  # large enough to outlast 3 x delay on a 4-core runner

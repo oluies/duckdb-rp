@@ -129,7 +129,8 @@ rp::Histogram Select(ExpressionState &state, const rp::Histogram &h, const strin
 //! measure); its points outside the box count in the denominator, as SparkDensityTree's getMDE counts them.
 rp::Validation ValidationOf(const rp::Histogram &h, Vector &hv, idx_t row) {
 	if (FlatVector::IsNull(hv, row)) {
-		throw InvalidInputException("rp_select: method 'mde' needs validation := a histogram of the validation points");
+		throw InvalidInputException(
+		    "rp_select: method 'mde' or 'mde_exact' needs validation := a histogram of the validation points");
 	}
 	const auto v = ReadHistogram(hv, row);
 	if (v.paving.d != h.paving.d || v.paving.depth != h.paving.depth || v.paving.lo != h.paving.lo ||
@@ -166,6 +167,32 @@ bool IsMde(const string &method) {
 	return StringUtil::CIEquals(method, "mde");
 }
 
+bool IsMdeExact(const string &method) {
+	return StringUtil::CIEquals(method, "mde_exact");
+}
+
+rp::Histogram SelectMdeExact(ExpressionState &state, const rp::Histogram &h, const rp::Validation &v,
+                             const rp::MdeExactParams &params) {
+	try {
+		auto &context = state.GetContext();
+		rp::Interrupted interrupted = [&context]() {
+			return context.IsInterrupted();
+		};
+		rp::Histogram out = h;
+		out.leaves = rp::SelectMdeExact(h, v, params, interrupted).leaves;
+		return out;
+	} catch (const rp::InterruptedError &) {
+		throw InterruptException();
+	} catch (const rp::Error &e) {
+		throw InvalidInputException(e.what());
+	}
+}
+
+//! A DOUBLE argument at `row`, or `fallback` when NULL.
+double DoubleOr(Vector &v, idx_t row, double fallback) {
+	return FlatVector::IsNull(v, row) ? fallback : FlatVector::GetData<double>(v)[row];
+}
+
 void SelectFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 	args.Flatten();
 	result.SetVectorType(VectorType::FLAT_VECTOR);
@@ -179,13 +206,21 @@ void SelectFunction(DataChunk &args, ExpressionState &state, Vector &result) {
 		}
 		const string method = FlatVector::GetData<string_t>(args.data[1])[row].GetString();
 		const auto h = ReadHistogram(args.data[0], row);
+		// k NULL: the method's default (getMDE's 10, the exact search's 16)
+		const bool k_null = FlatVector::IsNull(args.data[4], row);
+		const int k = k_null ? 0 : FlatVector::GetData<int32_t>(args.data[4])[row];
 		if (IsMde(method)) {
-			if (FlatVector::IsNull(args.data[4], row)) {
-				throw InvalidInputException("rp_select: k must not be NULL");
-			}
-			const int k = FlatVector::GetData<int32_t>(args.data[4])[row];
 			const auto v = ValidationOf(h, args.data[3], row);
-			rp_write_histogram(C(result), row, SelectMde(state, h, v, k, Tau(args.data[2], row)));
+			rp_write_histogram(C(result), row, SelectMde(state, h, v, k_null ? 10 : k, Tau(args.data[2], row)));
+			continue;
+		}
+		if (IsMdeExact(method)) {
+			rp::MdeExactParams params;
+			params.k = k_null ? params.k : k;
+			params.xi = DoubleOr(args.data[5], row, params.xi);
+			params.eps0 = DoubleOr(args.data[6], row, params.eps0);
+			const auto v = ValidationOf(h, args.data[3], row);
+			rp_write_histogram(C(result), row, SelectMdeExact(state, h, v, params));
 			continue;
 		}
 		rp_write_histogram(C(result), row, Select(state, h, method, Tau(args.data[2], row)));
@@ -209,7 +244,9 @@ void RegisterSelect(ExtensionLoader &loader) {
 	sig.AddParameter("method", LogicalType::VARCHAR, Value("loocv"));
 	sig.AddParameter("tau", LogicalType::DOUBLE, Value::DOUBLE(1.0));
 	sig.AddParameter("validation", hist, Value(hist)); // for method 'mde': a histogram of the validation points
-	sig.AddParameter("k", LogicalType::INTEGER, Value::INTEGER(10));
+	sig.AddParameter("k", LogicalType::INTEGER, Value(LogicalType::INTEGER)); // NULL: the method's default
+	sig.AddParameter("xi", LogicalType::DOUBLE, Value::DOUBLE(0.1));          // 'mde_exact': the settling test's xi
+	sig.AddParameter("eps0", LogicalType::DOUBLE, Value::DOUBLE(0.001));      // and eps0
 	loader.RegisterFunction(select);
 }
 
