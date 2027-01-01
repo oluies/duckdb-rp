@@ -190,3 +190,51 @@ statement error
 SELECT rp_to_blob({'dim': 1, 'max_depth': 1});
 ----
 needs every field but rule
+
+# keys past 64 bits (about 98 here) on a root box with unequal sides: the fit's leaves hold every point, the
+# densities integrate to 1, and every training point is located in a leaf with points
+statement ok
+CREATE TABLE p4 AS SELECT [(i * 0.6180339887498949) % 1,
+    8 * ((i * 0.7548776662466927) % 1) * ((i * 0.5698402909980532) % 1), (i * 0.4142135623730951) % 1,
+    0.25 * ((i * 0.7071067811865476) % 1)] AS x FROM range(5000) t(i);
+
+statement ok
+CREATE TABLE h4 AS SELECT rp_histogram(x, [0.0, 0.0, 0.0, 0.0], [1.0, 8.0, 1.0, 0.25], 90, threshold := 2,
+    axes := 'data') AS h FROM p4;
+
+query III
+SELECT sum(l.count) = any_value(h.n), abs(sum(l.density * l.volume) - 1) < 1e-9, len(any_value(h.rule)) > 0
+FROM h4, unnest(h.leaves) t(l);
+----
+true	true	true
+
+query I
+SELECT count(*) FILTER (WHERE rp_density(h, x) <= 0) FROM p4, h4;
+----
+0
+
+# rule labels past 64 bits: points 2^-58 apart on axis 0, axis 1 constant; with guard 2 the fit cuts axis 1 (all
+# points on one side) wherever axis 0 is widest, down to depth 113
+statement ok
+CREATE TABLE pc AS SELECT [i * pow(2, -58), 0.3] AS x FROM range(1, 400) t(i);
+
+statement ok
+CREATE TABLE hc AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 120, threshold := 3, axes := 'data', guard := 2)
+    AS h FROM pc;
+
+query IIII
+SELECT len(h.rule), (SELECT count(*) FROM unnest(h.rule) t(r) WHERE r.label > 18446744073709551615::UHUGEINT),
+    (SELECT max(l.depth) FROM unnest(h.leaves) t(l)),
+    (SELECT abs(sum(l.density * l.volume) - 1) < 1e-9 FROM unnest(h.leaves) t(l)) FROM hc;
+----
+51	51	113	true
+
+query II
+SELECT count(*) FILTER (WHERE rp_density(h, x) <= 0), count(*) FROM pc, hc;
+----
+0	399
+
+query I
+SELECT count(*) FILTER (WHERE density <= 0) FROM rp_density_scan((SELECT * FROM pc), 'SELECT h FROM hc');
+----
+0
