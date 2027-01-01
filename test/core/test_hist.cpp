@@ -1005,11 +1005,16 @@ void TestAxisRuleVectors() {
 		int d = 0, depth = 0, g = 1;
 		uint64_t cap = 0, z2 = 0;
 		while (in >> word) {
-			if (word == "d") in >> d;
-			else if (word == "depth") in >> depth;
-			else if (word == "cap") in >> cap;
-			else if (word == "g") in >> g;
-			else if (word == "z2") in >> z2;
+			if (word == "d")
+				in >> d;
+			else if (word == "depth")
+				in >> depth;
+			else if (word == "cap")
+				in >> cap;
+			else if (word == "g")
+				in >> g;
+			else if (word == "z2")
+				in >> z2;
 		}
 		std::vector<double> lo(size_t(d), 0.0), hi(size_t(d), 1.0);
 		const Paving pav = Paving::Make(lo.data(), hi.data(), d, depth);
@@ -1047,7 +1052,8 @@ void TestAxisRuleVectors() {
 			want += tok + " ";
 		}
 		auto leaves_got = fit.leaves;
-		std::sort(leaves_got.begin(), leaves_got.end(), [](const rp::Leaf &a, const rp::Leaf &b) { return a.label < b.label; });
+		std::sort(leaves_got.begin(), leaves_got.end(),
+		          [](const rp::Leaf &a, const rp::Leaf &b) { return a.label < b.label; });
 		std::string got_l, want_l;
 		for (const auto &l : leaves_got) {
 			got_l += std::to_string(l.label.lo) + ":" + std::to_string(l.count) + " ";
