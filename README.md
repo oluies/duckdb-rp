@@ -21,7 +21,8 @@ against the extension, the [anomaly detection](https://oluies.github.io/duckdb-r
 rp_cell(x DOUBLE[], lo DOUBLE[], hi DOUBLE[], D INTEGER) -> UHUGEINT          -- the depth-D cell of a point
 rp_root_box(mins DOUBLE[], maxs DOUBLE[] [, 'R' | 'centred'])                -- the power-of-two root box of a hull
 rp_histogram(x, lo, hi, D, priority := 'seb', threshold := NULL,             -- aggregate -> histogram STRUCT
-             keep_cells := true)                                             -- false: the tree alone, less memory
+             keep_cells := true,                                             -- false: the tree alone, less memory
+             axes := 'widest', guard := 1, noise := 9)                       -- 'data': the data choose split axes
 rp_histogram_stream(query, lo, hi, D, priority := ..., threshold := ...,     -- the same, counted by GROUP BY (spills)
                     keep_cells := ...)
 rp_density(h, x DOUBLE[]) -> DOUBLE
@@ -57,6 +58,9 @@ A locally built extension is unsigned: start DuckDB with `-unsigned` (the CLI) o
   log-likelihood and LOO-CV agree exactly.
 - `keep_cells := false` leaves the cells out (`cells` is NULL). Densities, leaves, the coarsening path and the
   selection are the same; storing with `rp_to_blob`, and so merging, needs the cells and fails.
+- `axes := 'data'` lets the data choose each node's split axis (an axis-rule paving, NOTES.md Section 21, checked
+  against SparkDensityTree v0.2.0's `AxisRule` on 60 cases): cuts go to the columns with structure, not in turn
+  through noise columns. The rule is stored in the STRUCT's `rule` field; SEB only, no cells, no merging.
 
 The formulas, their sources, and where the paper and the reference disagree are in [NOTES.md](NOTES.md); the
 binary format is in [FORMAT.md](FORMAT.md); benchmarks in [benchmark/README.md](benchmark/README.md), and the

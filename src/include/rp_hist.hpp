@@ -240,6 +240,10 @@ struct Histogram {
 	std::vector<Cell> cells;  //!< depth-D cells, sorted
 	std::vector<Leaf> leaves; //!< leaves of the adaptive (or selected) tree, left to right
 	bool has_cells = true;    //!< false: the cells were dropped (keep_cells := false), the tree stands alone
+	//! The axis rule (NOTES.md, Section 21): the nodes split along an axis other than rho_0's (the first widest side
+	//! of the node's own box), sorted by label. Empty: every node splits along rho_0's axis, the paving's order.
+	//! Labels and leaves are positions in the rule's tree; a histogram with a rule keeps no cells.
+	std::vector<std::pair<Label, int>> rule;
 
 	//! Frees the cells and keeps the tree: enough for densities, leaves, the path and selection, not for merging.
 	void DropCells() {
@@ -275,10 +279,13 @@ public:
 	explicit LeafIndex(const Histogram &h);
 	//! The leaf's index, or -1 if the cell lies in no leaf (an empty region).
 	int64_t Find(const Label &cell) const;
+	//! The depth-D cell holding x: CellOf, or CellOfRule under the histogram's axis rule.
+	bool Locate(const double *x, double *work, Label *out) const;
 
 private:
 	const Histogram &h_;
 	std::vector<Label> starts_;
+	std::unordered_map<Label, int, LabelHash> rule_;
 };
 
 //! The histogram's density at x (count / (n * volume) of the leaf holding x), 0 if x is in no leaf or outside

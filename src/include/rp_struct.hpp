@@ -32,13 +32,16 @@ bool rp_row_is_null(duckdb_vector v, idx_t row);
 //! for functions that read no cells (rp_density), so a histogram of millions of cells costs only its leaves.
 rp::Histogram rp_read_histogram_tree(duckdb_vector in, idx_t row);
 
-//! Whether `row` of a flat histogram STRUCT vector holds h's tree: the same header, root box and leaves (cells are
-//! not compared; derived fields are ignored). A sequential read without allocation, to reuse a histogram read
-//! with rp_read_histogram_tree across chunks. False on any NULL.
+//! Whether `row` of a flat histogram STRUCT vector holds h's tree: the same header, root box, leaves and rule (cells
+//! are not compared; derived fields are ignored). A sequential read without allocation, to reuse a histogram read with
+//! rp_read_histogram_tree across chunks. False on any NULL.
 bool rp_histogram_row_same_tree(duckdb_vector in, idx_t row, const rp::Histogram &h);
 
 //! LIST(STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)); caller destroys it.
 duckdb_logical_type rp_leaf_list_type();
+
+//! LIST(STRUCT(label UHUGEINT, axis UTINYINT)), the histogram's axis rule; caller destroys it.
+duckdb_logical_type rp_rule_list_type();
 
 //! Writes h's leaves (with derived depth, volume, density) as the list at `row` of a leaf list vector.
 void rp_write_leaf_list(duckdb_vector list, idx_t row, const rp::Histogram &h);

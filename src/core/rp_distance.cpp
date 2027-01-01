@@ -70,6 +70,9 @@ void Check(const Histogram &a, const Histogram &b, const std::string &who) {
 	if (!a.paving.SameBox(b.paving)) {
 		throw Error(who + ": the histograms must have the same root box (dim, lo and hi)");
 	}
+	if (a.rule != b.rule) { // the same label is another box under another rule
+		throw Error(who + ": the histograms must have the same axis rule (rule)");
+	}
 	if (a.n == 0 || b.n == 0) {
 		throw Error(who + ": a histogram with n = 0 has no density");
 	}

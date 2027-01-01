@@ -1,0 +1,192 @@
+# name: test/sql/rp_axis_rule.test
+# description: axes := 'data', the axis-rule paving (NOTES.md, Section 21), and histograms stored before rules
+# group: [sql]
+
+require rp
+
+# axis 0 uniform, axis 1 with 80% of the points in [0, 0.1): the structure is on axis 1, which rho_0 (the first
+# widest side, axis 0 at the root) would cut second. Quasi-random points, so every count below is exact.
+statement ok
+CREATE TABLE pts AS SELECT [(i * 0.6180339887498949) % 1, CASE WHEN i % 5 < 4
+    THEN 0.1 * ((i * 0.7548776662466927) % 1) ELSE (i * 0.5698402909980532) % 1 END] AS x FROM range(20000) t(i);
+
+statement ok
+CREATE TABLE hd AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16, threshold := 50, axes := 'data', guard := 2)
+    AS h FROM pts;
+
+statement ok
+CREATE TABLE hw AS SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16, threshold := 50) AS h FROM pts;
+
+# the root is cut along axis 1; no cells are kept; 'widest' stores no rule (NULL)
+query IIIII
+SELECT len(h.leaves), len(h.rule), h.rule[1], h.cells IS NULL, h.n FROM hd;
+----
+544	32	{'label': 1, 'axis': 1}	true	20000
+
+query II
+SELECT len(h.leaves), h.rule IS NULL FROM hw;
+----
+528	true
+
+# the densities integrate to 1 over the rule's leaves
+query I
+SELECT abs(sum(l.density * l.volume) - 1) < 1e-12 FROM hd, unnest(h.leaves) t(l);
+----
+true
+
+# rp_density (the macro) and rp_density_scan (by value and by query) locate points through the rule alike
+statement ok
+CREATE TABLE q AS SELECT i AS id, [(i * 0.7071067811865476) % 1, (i * 0.4142135623730951) % 1] AS x FROM range(3000) t(i);
+
+statement ok
+SET VARIABLE hv = (SELECT h FROM hd);
+
+query I
+SELECT count(*) FROM (SELECT q.id, rp_density(h, q.x) d FROM q, hd) a
+JOIN rp_density_scan((SELECT * FROM q), getvariable('hv')) b ON a.id = b.id WHERE a.d IS DISTINCT FROM b.density;
+----
+0
+
+query I
+SELECT count(*) FROM (SELECT q.id, rp_density(h, q.x) d FROM q, hd) a
+JOIN rp_density_scan((SELECT * FROM q), 'SELECT h FROM hd') b ON a.id = b.id WHERE a.d IS DISTINCT FROM b.density;
+----
+0
+
+# a hand-made rule: the root (label 1) cut along axis 1, where rho_0 would cut axis 0. (0.9, 0.1) lies in the
+# lower half of axis 1, the left leaf
+query I
+SELECT rp_density({'dim': 2, 'max_depth': 1, 'lo': [0.0, 0.0], 'hi': [1.0, 1.0], 'priority': 'seb',
+    'threshold': 0.0, 'n': 4, 'n_skipped': 0, 'cells': NULL,
+    'leaves': [{'label': 2::UHUGEINT, 'depth': 1, 'count': 3, 'volume': 0.5, 'density': 1.5},
+               {'label': 3::UHUGEINT, 'depth': 1, 'count': 1, 'volume': 0.5, 'density': 0.5}],
+    'rule': [{'label': 1::UHUGEINT, 'axis': 1}]}, x) FROM (VALUES ([0.9, 0.1]), ([0.1, 0.9])) t(x);
+----
+1.5
+0.5
+
+statement error
+SELECT rp_density({'dim': 2, 'max_depth': 1, 'lo': [0.0, 0.0], 'hi': [1.0, 1.0], 'priority': 'seb',
+    'threshold': 0.0, 'n': 4, 'n_skipped': 0, 'cells': NULL,
+    'leaves': [{'label': 2::UHUGEINT, 'depth': 1, 'count': 4, 'volume': 0.5, 'density': 2.0}],
+    'rule': [{'label': 1::UHUGEINT, 'axis': 2}]}, [0.1, 0.1]);
+----
+rule axis 2 is not in 0 .. dim - 1
+
+statement error
+SELECT rp_density({'dim': 2, 'max_depth': 1, 'lo': [0.0, 0.0], 'hi': [1.0, 1.0], 'priority': 'seb',
+    'threshold': 0.0, 'n': 4, 'n_skipped': 0, 'cells': NULL,
+    'leaves': [{'label': 2::UHUGEINT, 'depth': 1, 'count': 4, 'volume': 0.5, 'density': 2.0}],
+    'rule': [{'label': 2::UHUGEINT, 'axis': 0}]}, [0.1, 0.1]);
+----
+rule labels must be distinct, sorted and above depth D
+
+# rows that share their leaves but not their rule are each located through their own rule (rp_density's
+# per-thread cache compares the rule too): (0.9, 0.1) is in the right leaf without a rule, the left one with
+query III
+SELECT i % 2, min(d), max(d) FROM (SELECT i, rp_density({'dim': 2, 'max_depth': 1, 'lo': [0.0, 0.0],
+    'hi': [1.0, 1.0], 'priority': 'seb', 'threshold': 0.0, 'n': 4, 'n_skipped': 0, 'cells': NULL,
+    'leaves': [{'label': 2::UHUGEINT, 'depth': 1, 'count': 3, 'volume': 0.5, 'density': 1.5},
+               {'label': 3::UHUGEINT, 'depth': 1, 'count': 1, 'volume': 0.5, 'density': 0.5}],
+    'rule': CASE WHEN i % 2 = 1 THEN [{'label': 1::UHUGEINT, 'axis': 1::UTINYINT}] END}, [0.9, 0.1]) d
+    FROM range(10) t(i)) GROUP BY ALL ORDER BY 1;
+----
+0	0.5	0.5
+1	1.5	1.5
+
+# an empty node is never split: a negative threshold gives the leaves of threshold 0, promptly, at a large D
+query I
+SELECT (SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 40, threshold := -1, axes := 'data').leaves FROM pts)
+     = (SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 40, threshold := 0, axes := 'data').leaves FROM pts);
+----
+true
+
+# selection keeps the rule (entries under pruned nodes are never reached)
+query II
+SELECT len(h.leaves), len(h.rule) FROM (SELECT rp_select(h, method := 'loocv') h FROM hd);
+----
+40	32
+
+# what needs cells or one geometry refuses a rule
+statement error
+SELECT rp_to_blob(h) FROM hd;
+----
+axes := 'data'
+
+statement error
+SELECT rp_select(h, method := 'mde', validation := h) FROM hd;
+----
+needs a histogram made with axes := 'widest'
+
+statement error
+SELECT rp_l1_distance(a.h, b.h) FROM hd a, hw b;
+----
+must have the same axis rule
+
+query I
+SELECT rp_l1_distance(a.h, a.h) FROM hd a;
+----
+0.0
+
+# bad arguments
+statement error
+SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16, axes := 'data', priority := 'spc') FROM pts;
+----
+axes := 'data' needs priority 'seb'
+
+statement error
+SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16, axes := 'rows') FROM pts;
+----
+axes must be 'widest' or 'data', not 'rows'
+
+statement error
+SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16, axes := 'data', guard := 0) FROM pts;
+----
+guard must be at least 1
+
+statement error
+SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 16, axes := 'data', noise := -1) FROM pts;
+----
+noise must not be negative
+
+statement error
+SELECT rp_histogram(x, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 125, axes := 'data') FROM (SELECT [0.5, 0.5, 0.5] x);
+----
+over 127
+
+# a histogram stored before axis rules (ten fields, no rule) still works everywhere, as no rule
+statement ok
+CREATE TABLE old AS SELECT {'dim': h.dim, 'max_depth': h.max_depth, 'lo': h.lo, 'hi': h.hi,
+    'priority': h.priority, 'threshold': h.threshold, 'n': h.n, 'n_skipped': h.n_skipped, 'cells': h.cells,
+    'leaves': h.leaves} AS h FROM hw;
+
+query IIIII
+SELECT rp_l1_distance(o.h, w.h), rp_to_blob(o.h) = rp_to_blob(w.h), (SELECT count(*) FROM rp_leaves(o.h)),
+    rp_density(o.h, [0.5, 0.05]) = rp_density(w.h, [0.5, 0.05]), len(rp_select(o.h).leaves) = len(rp_select(w.h).leaves)
+FROM old o, hw w;
+----
+0.0	true	528	true	true
+
+statement ok
+SET VARIABLE old_h = (SELECT h FROM old);
+
+query I
+SELECT count(*) FROM rp_density_scan((SELECT * FROM q), 'SELECT h FROM old') WHERE density IS NULL;
+----
+0
+
+query I
+SELECT count(*) FROM rp_density_scan((SELECT * FROM q), getvariable('old_h')) WHERE density IS NULL;
+----
+0
+
+# any other STRUCT is refused at bind
+statement error
+SELECT rp_to_blob({'a': 1});
+----
+a histogram STRUCT has no field "a"
+
+statement error
+SELECT rp_to_blob({'dim': 1, 'max_depth': 1});
+----
+needs every field but rule

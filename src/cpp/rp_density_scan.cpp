@@ -153,12 +153,14 @@ bool RowNull(Vector &v) {
 //! in storage, and the histogram is read from the result vector: no DuckDB Value of its leaves is built.
 void ReadHistogramQuery(ClientContext &context, const string &query, Tree &bind) {
 	// every field cast to the histogram's type: the reader takes the buffers as they are (a literal's [0.0] is
-	// DECIMAL[], a histogram read back from Parquet has DOUBLE labels)
+	// DECIMAL[], a histogram read back from Parquet has DOUBLE labels); rp_rule_of reads a STRUCT stored before
+	// axis rules, without the field, as no rule
 	const string wrapped =
 	    "SELECT {'dim': h.dim::INTEGER, 'max_depth': h.max_depth::INTEGER, 'lo': h.lo::DOUBLE[], "
 	    "'hi': h.hi::DOUBLE[], 'priority': h.priority::VARCHAR, 'threshold': h.threshold::DOUBLE, 'n': h.n::BIGINT, "
 	    "'n_skipped': h.n_skipped::BIGINT, 'cells': NULL::STRUCT(label UHUGEINT, count BIGINT)[], "
-	    "'leaves': h.leaves::STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[]} "
+	    "'leaves': h.leaves::STRUCT(label UHUGEINT, depth INTEGER, count BIGINT, volume DOUBLE, density DOUBLE)[], "
+	    "'rule': rp_rule_of(h)} "
 	    "FROM (" +
 	    query + ") rp_q(h)";
 	auto con = InternalConnection(context, Preferred {}); // the caller's interrupt and deadline reach it

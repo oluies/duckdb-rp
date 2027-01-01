@@ -954,7 +954,7 @@ atomic chains) and no floor.
   `test/sql/rp_select_mde.test` and a `test_interrupt` case.
 - Not ported: `LeastDifference`, atomic chains (P_c), floors, the `fast` float mode.
 
-## 21. Axis-rule pavings: a data-chosen split axis per node (design, not built)
+## 21. Axis-rule pavings: a data-chosen split axis per node
 
 **The problem.** rp splits every node along the first widest side of its own box (`SplitOrder`, the reference's
 `splitOrderToDepth`), so the axis depends on the depth alone: on a cube the axes are cut in turn. In high dimensions
@@ -1011,6 +1011,31 @@ of those cuts fall on noise columns"), and the depth is spent there.
 `mde_exact`: run its `AxisRule.fitLocal` on random point sets through sbt (`tools/vectors/`), write the entries and
 the leaves, and replay them in a core test; with `axes := 'widest'` everything must stay byte for byte as today.
 The anomaly notebook's noise-column section is the place to show the effect.
+
+**Built (2026-12-31).** `rp_histogram(..., axes := 'data', guard := 1, noise := 9)`; `'widest'` stays the default
+and is unchanged (the SQL tests, and `rp_density` at 10^7 points within run-to-run noise). As built, where it
+differs from the plan above:
+
+- *Keys* (`AxisKeyBits`, `AxisKey`, `src/core/rp_axisrule.cpp`): A_j = `min(D, floor((D + sum_i log2(w_j / w_i)) /
+  d) + g + 1)` bits per axis, as the reference's caps (one more than item 1 says), packed axis 0 first, with a
+  marker bit above them so a key is a label of depth sum(A_j) and counts in the existing `CellCounts`. Keys need
+  sum(A_j) <= 127: about `D + d (g + 1) <= 127`.
+- *Fit* (`FitAxisRule`): top-down over the sorted keys, partitioned in place at each cut. All 60 cases of
+  `test/core/data/axis_rule_vectors.txt` (`AxisRule.fitLocal`, written by `tools/vectors/RpAxisRuleGen.scala`)
+  match entry for entry and leaf for leaf; without the noise gate 33 do, without the guard the fit runs out of key
+  bits. The same test locates every point through the rule (`CellOfRule`) and finds it in the leaf the fit counted
+  it in, and checks that an empty rule is `CellOf`.
+- *No index map is kept*: the histogram has the rule and the leaves, no cells. So no blob and no merging (item 4 is
+  not built), and `rp_select` refuses `'mde'` and `'mde_exact'`, whose validation cells are rho_0's depth-D cells
+  (item 2 assumed they would work on labels; they do not, because a label is another box under another rule).
+  `rp_l1_distance` and `rp_l1_parts` refuse different rules (item 5's first half). No `rp_cell(x, h)` yet.
+- *The STRUCT* gains `rule` as its last field, NULL for no rule. `rp_density` reads it through `rp_rule_of(h)`,
+  which is bound from h's type: `h.rule`, or a NULL rule for a STRUCT stored before the field existed. Those
+  ten-field STRUCTs reach every other function through a registered cast (any STRUCT to the histogram type, by
+  field name, only `rule` allowed missing): DuckDB casts STRUCTs implicitly only between equal field counts.
+- *Point location* (`CellOfRule`): one hash lookup per level. At 10^7 points, D = 40 and 1.45 million leaves,
+  `rp_density_scan` took 2.1 s under a rule of 1,342 entries against 1.0 s without one; fitting took 3.1 s against
+  0.6-0.8 s for `'widest'` (the fit is single-threaded).
 
 **Open, for the user.** The parameter names (`axes := 'data'`, `guard`, `noise`); whether `rp_histogram` keeps
 `axes := 'widest'` as its default (yes, proposed); whether blobs keep the index map (exact merges, larger blobs) or
