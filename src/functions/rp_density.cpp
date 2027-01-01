@@ -31,8 +31,8 @@ struct LocalState {
 	std::unique_ptr<rp::Histogram> h;
 	std::unique_ptr<rp::LeafIndex> index;
 	std::vector<double> work;
-	//! The list entries (lo, hi, leaves) of the row it was last matched on, within the current chunk.
-	duckdb_list_entry entries[3] {};
+	//! The list entries (lo, hi, leaves, rule) of the row it was last matched on, within the current chunk.
+	duckdb_list_entry entries[4] {};
 	bool matched_in_chunk = false;
 
 	void NewChunk() {
@@ -40,10 +40,10 @@ struct LocalState {
 	}
 	//! The histogram at `row`, parsed only when it differs from the cached one.
 	const rp::Histogram &Get(duckdb_vector hv, idx_t row) {
-		static const idx_t kLists[3] = {2, 3, 9}; // lo, hi, leaves
-		duckdb_list_entry now[3];
+		static const idx_t kLists[4] = {2, 3, 9, 10}; // lo, hi, leaves, rule
+		duckdb_list_entry now[4];
 		bool same = matched_in_chunk;
-		for (idx_t f = 0; f < 3; f++) {
+		for (idx_t f = 0; f < 4; f++) {
 			now[f] = Entry(hv, kLists[f], row);
 			same = same && Same(now[f], entries[f]);
 		}
@@ -56,12 +56,17 @@ struct LocalState {
 			index = std::move(parsed_index);
 			h = std::move(parsed);
 		}
-		std::copy(now, now + 3, entries);
+		std::copy(now, now + 4, entries);
 		matched_in_chunk = true;
 		return *h;
 	}
+	//! A NULL list reads as {UINT64_MAX, 0}: its entry need not be stable, and it differs from any present list.
 	static duckdb_list_entry Entry(duckdb_vector hv, idx_t field, idx_t row) {
-		return static_cast<duckdb_list_entry *>(duckdb_vector_get_data(duckdb_struct_vector_get_child(hv, field)))[row];
+		duckdb_vector child = duckdb_struct_vector_get_child(hv, field);
+		if (rp_row_is_null(child, row)) {
+			return duckdb_list_entry {UINT64_MAX, 0};
+		}
+		return static_cast<duckdb_list_entry *>(duckdb_vector_get_data(child))[row];
 	}
 	static bool Same(duckdb_list_entry a, duckdb_list_entry b) {
 		return a.offset == b.offset && a.length == b.length;

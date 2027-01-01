@@ -84,7 +84,10 @@ default in `rule`; `rp_density`, `rp_density_scan`, `rp_leaves`, the coarsening 
 `'loocv'` or `'penalised'` follow it. It needs `priority := 'seb'` and keys of at most 127 bits (about
 `D + d * (guard + 1) <= 127`), and it keeps no cells: `rp_to_blob` and merging fail, `rp_select` with `'mde'` or
 `'mde_exact'` fails (its validation cells lie on the default paving), and `rp_l1_distance` and `rp_l1_parts` need
-both histograms to have the same rule. `rp_histogram_stream` has no `axes` yet.
+both histograms to have the same rule. `rp_histogram_stream` has no `axes` yet. Store such a histogram in a column
+of the current type (from `CREATE TABLE ... AS SELECT rp_histogram(...)`): DuckDB's STRUCT cast drops fields the
+target lacks, so inserting it into a column made before `rule` existed loses the rule without an error, and its
+leaves are then read as boxes of the default paving.
 
 ```sql
 -- the structure is on y, the noise on x: the root is cut along y, not x

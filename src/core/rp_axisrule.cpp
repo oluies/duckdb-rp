@@ -147,7 +147,8 @@ private:
 		for (It it = first; it != last; ++it) {
 			c += it->count;
 		}
-		if (!(double(c) > threshold_) || t >= p_.depth) {
+		// an empty node is never split, whatever the threshold (a negative one would expand every empty subtree)
+		if (c == 0 || !(double(c) > threshold_) || t >= p_.depth) {
 			if (c > 0) {
 				out.leaves.push_back(Leaf {v, c});
 			}

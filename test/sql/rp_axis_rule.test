@@ -81,6 +81,26 @@ SELECT rp_density({'dim': 2, 'max_depth': 1, 'lo': [0.0, 0.0], 'hi': [1.0, 1.0],
 ----
 rule labels must be distinct, sorted and above depth D
 
+# rows that share their leaves but not their rule are each located through their own rule (rp_density's
+# per-thread cache compares the rule too): (0.9, 0.1) is in the right leaf without a rule, the left one with
+query III
+SELECT i % 2, min(d), max(d) FROM (SELECT i, rp_density({'dim': 2, 'max_depth': 1, 'lo': [0.0, 0.0],
+    'hi': [1.0, 1.0], 'priority': 'seb', 'threshold': 0.0, 'n': 4, 'n_skipped': 0, 'cells': NULL,
+    'leaves': [{'label': 2::UHUGEINT, 'depth': 1, 'count': 3, 'volume': 0.5, 'density': 1.5},
+               {'label': 3::UHUGEINT, 'depth': 1, 'count': 1, 'volume': 0.5, 'density': 0.5}],
+    'rule': CASE WHEN i % 2 = 1 THEN [{'label': 1::UHUGEINT, 'axis': 1::UTINYINT}] END}, [0.9, 0.1]) d
+    FROM range(10) t(i)) GROUP BY ALL ORDER BY 1;
+----
+0	0.5	0.5
+1	1.5	1.5
+
+# an empty node is never split: a negative threshold gives the leaves of threshold 0, promptly, at a large D
+query I
+SELECT (SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 40, threshold := -1, axes := 'data').leaves FROM pts)
+     = (SELECT rp_histogram(x, [0.0, 0.0], [1.0, 1.0], 40, threshold := 0, axes := 'data').leaves FROM pts);
+----
+true
+
 # selection keeps the rule (entries under pruned nodes are never reached)
 query II
 SELECT len(h.leaves), len(h.rule) FROM (SELECT rp_select(h, method := 'loocv') h FROM hd);
