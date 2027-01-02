@@ -25,4 +25,7 @@ object Rows:
     LeafRow(BigInt(r.label.asInstanceOf[String]), num(r.depth).toInt, num(r.count).toLong, num(r.volume),
       num(r.density))
 
+  /** An entry of the axis rule: a node and the axis it is cut along. */
+  def ruleEntry(r: js.Dynamic): (BigInt, Int) = (BigInt(r.label.asInstanceOf[String]), num(r.axis).toInt)
+
   def pathPoint(r: js.Dynamic): PathPoint = PathPoint(num(r.n_leaves), num(r.loocv), num(r.pl))

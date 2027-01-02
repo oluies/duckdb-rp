@@ -21,11 +21,26 @@ object Datasets:
     "Banana (correlated)",
     s"[0.5 + 0.4 * (2 * ${u(0)} - 1), 0.2 + 0.6 * (2 * ${u(0)} - 1) ** 2 + 0.04 * ${gauss(1)}]",
   )
-  val all: Vector[Dataset] = Vector(uniform, mixture, banana)
+  /** Three thin horizontal bands: all the structure is along y, none along x (where axes := 'data' helps). */
+  val bands: Dataset = Dataset(
+    "Horizontal bands (structure along y only)",
+    s"[${u(0)}, [0.2, 0.5, 0.8][i % 3 + 1] + 0.015 * ${gauss(1)}]",
+  )
+  val all: Vector[Dataset] = Vector(uniform, mixture, banana, bands)
 
 /** One run's settings. */
 final case class Settings(dataset: Dataset, n: Int, depth: Int, priority: String, threshold: Double,
-                          method: String, tau: Double)
+                          method: String, tau: Double, axes: String = "widest", guard: Int = 1):
+  /** Why rp would refuse these settings: an axis rule is fitted for SEB only, and MDE's validation cells lie on
+    * the widest-side paving.
+    */
+  def problem: Option[String] =
+    if axes != "data" then None
+    else if priority != "seb" then Some("axes := 'data' needs priority seb: choose seb, or axes widest.")
+    else if method == "mde" then
+      Some("MDE compares the histogram with validation cells on the widest-side paving, so it needs axes widest; " +
+        "choose another selection, or axes widest.")
+    else None
 
 /** The SQL a run executes, in order. The root box is the unit square. */
 object Sql:
@@ -38,7 +53,8 @@ object Sql:
 
   def histogram(s: Settings): String =
     s"CREATE OR REPLACE TABLE hist AS SELECT rp_histogram(x, $Box, ${s.depth}, " +
-      s"priority := '${s.priority}', threshold := ${number(s.threshold)}) AS h FROM pts"
+      s"priority := '${s.priority}', threshold := ${number(s.threshold)}" +
+      (if s.axes == "data" then s", axes := 'data', guard := ${s.guard}" else "") + ") AS h FROM pts"
 
   /** For 'mde': held-out validation points, n/2 new ones from the same data set (indices past the training
     * points'), and their histogram on the same box and depth, which rp_select reads the validation counts from.
@@ -60,6 +76,9 @@ object Sql:
   /** The statements that build the drawn histogram: the validation points first for 'mde'. */
   def selection(s: Settings): Seq[String] = (if s.method == "mde" then validation(s) else Nil) :+ shown(s)
 
+  /** The drawn histogram's axis rule: the nodes cut along an axis other than their first widest side. */
+  val rule: String = "SELECT r.label::VARCHAR AS label, r.axis AS axis FROM shown, unnest(shown.h.rule) t(r)"
+
   val leaves: String =
     "SELECT label::VARCHAR AS label, depth, count, volume, density FROM rp_leaves((SELECT h FROM shown))"
 
@@ -72,7 +91,8 @@ object Sql:
 
   val summary: String =
     "SELECT h.n AS n, h.n_skipped AS skipped, len(h.cells) AS cells, len(h.leaves) AS leaves, " +
-      "(SELECT len(h.leaves) FROM shown) AS shown, len(rp_select(h).leaves) AS loocv FROM hist"
+      "(SELECT len(h.leaves) FROM shown) AS shown, len(rp_select(h).leaves) AS loocv, " +
+      "coalesce(len(h.rule), 0) AS moved FROM hist"
 
   val pointsXY: String = "SELECT x[1] AS x, x[2] AS y FROM pts"
 
