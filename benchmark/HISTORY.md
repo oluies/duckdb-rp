@@ -14,7 +14,7 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
-## 2027-01-02: rp_histogram counts its states against memory_limit
+## 2027-01-02: rp_histogram counts its states against memory_limit ([#81](https://github.com/oluies/duckdb-rp/pull/81))
 
 The aggregate's states (the flat table of cells, the dense array, the tables kept for the parallel merge) and
 finalize's sorted copy of the cells were plain heap memory, which DuckDB's `memory_limit` does not bound: it bounds
