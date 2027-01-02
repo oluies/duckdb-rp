@@ -24,12 +24,15 @@ object Main:
   val method = Var("loocv")
   val tau = Var("1.0")
   val showPoints = Var(true)
+  val axes = Var("widest")
+  val guard = Var("2")
 
   // State
   val ready = Var(false)
   val busy = Var(false)
   val status = Var("Loading DuckDB-WASM and the rp extension...")
   val leaves = Var(Seq.empty[LeafRow])
+  val rule = Var(Map.empty[BigInt, Int])
   val points = Var(Array.empty[Double])
   val path = Var(Seq.empty[PathPoint])
   val shownLeaves = Var(Option.empty[Double])
@@ -52,7 +55,7 @@ object Main:
   def settings: Settings =
     Settings(Datasets.all(dataset.now()), n, depth.now(), priority.now(),
       threshold.now().toDoubleOption.getOrElse(rpDefault(priority.now())), method.now(),
-      tau.now().toDoubleOption.getOrElse(1.0))
+      tau.now().toDoubleOption.getOrElse(1.0), axes.now(), guard.now().toIntOption.getOrElse(1))
 
   /** rp's default threshold of a priority (NOTES.md, Decisions 2). */
   def rpDefault(p: String): Double = if p == "spc" then 0.001 else 10
@@ -70,22 +73,33 @@ object Main:
       _ <- s.exec(Sql.histogram(st)).toFuture
       _ <- Sql.selection(st).foldLeft(Future.unit)((f, q) => f.flatMap(_ => s.exec(q).toFuture))
       ls <- rows(s, Sql.leaves, Rows.leaf)
+      rl <- rows(s, Sql.rule, Rows.ruleEntry)
       ps <- rows(s, Sql.path(st), Rows.pathPoint)
       xy <- rows(s, Sql.pointsXY, r => (Rows.num(r.x), Rows.num(r.y)))
       sm <- rows(s, Sql.summary, identity)
     yield
       leaves.set(ls)
+      rule.set(rl.toMap)
       path.set(ps)
       points.set(xy.flatMap((x, y) => Seq(x, y)).toArray)
       val r = sm.head
       shownLeaves.set(Some(Rows.num(r.shown)))
+      val cells =
+        if st.axes == "data" then
+          f"axis rule: ${Rows.num(r.moved)}%.0f of its cuts moved off the widest side (no cells are kept)"
+        else f"${Rows.num(r.cells)}%.0f distinct depth-${st.depth} cells"
       summary.set(f"n = ${Rows.num(r.n)}%.0f in the unit square (${Rows.num(r.skipped)}%.0f outside, skipped); " +
-        f"${Rows.num(r.cells)}%.0f distinct depth-${st.depth} cells; threshold tree ${Rows.num(r.leaves)}%.0f leaves; " +
-        f"drawn: ${Rows.num(r.shown)}%.0f leaves" +
+        f"$cells; threshold tree ${Rows.num(r.leaves)}%.0f leaves; drawn: ${Rows.num(r.shown)}%.0f leaves" +
         (if st.method == "loocv" then "." else f" (least LOO-CV: ${Rows.num(r.loocv)}%.0f)."))
 
   def run(): Unit = session.foreach { s =>
     val st = settings
+    st.problem match
+      case Some(why) => status.set(why)
+      case None => runChecked(s, st)
+  }
+
+  private def runChecked(s: DuckSession, st: Settings): Unit = {
     busy.set(true)
     lastRun.set(None)
     script.set(Sql.script(st))
@@ -133,7 +147,7 @@ object Main:
     }
   }
 
-  def redraw(): Unit = canvas.foreach(Draw.histogram(_, leaves.now(), points.now(), showPoints.now()))
+  def redraw(): Unit = canvas.foreach(Draw.histogram(_, leaves.now(), rule.now(), points.now(), showPoints.now()))
 
   //===--------------------------------------------------------------------===//
   // Controls
@@ -171,6 +185,10 @@ object Main:
         "penalised" -> "greatest log-likelihood - leaves / tau",
         "mde" -> "minimum distance (MDE) on n/2 held-out points")),
       numberBox("tau", tau),
+      choice("Axes", axes, Seq("widest" -> "widest: cut every node's first widest side",
+        "data" -> "data: the axis whose halves differ most (an axis rule)")),
+      choice("Guard (axes data)", guard, Seq("1" -> "1: sides stay equal (a choice only at square cells)",
+        "2" -> "2: a side may be twice another", "3" -> "3: four times")),
     )
 
   private def pathChart: SvgElement =
@@ -188,6 +206,24 @@ object Main:
       line(_.loocv, "var(--loocv)"), line(_.pl, "var(--pl)"),
       svg.text(svg.x := (ChartW / 2).toString, svg.y := (ChartH - 6).toString, svg.textAnchor := "middle",
         svg.fill := "var(--muted)", "leaves (log scale)"))
+
+  private def axesPart: HtmlElement =
+    div(
+      h2("Axis rules: letting the data choose where to cut"),
+      p("By default rp cuts every node at the midpoint of its first widest side, so the axes take turns whatever " +
+        "the data look like. With ", code("axes := 'data'"), " (SparkDensityTree's axis rule) each node that is " +
+        "split is cut along the axis whose two halves hold the most different counts, so cuts go where the points " +
+        "change. Try the staircase or the fine stripes: along x they hardly change, and with axes widest half " +
+        "the cuts land on x, where there is little to find."),
+      p("Two settings keep the rule from chasing noise. The ", b("guard"), " g admits an axis only if afterwards no " +
+        "side is more than 2^g times another, so cells never become needles. The noise gate keeps the widest side " +
+        "unless the better axis wins by more than chance would give (by default three standard deviations, ",
+        code("noise := 9"), "). The histogram stores only the cuts the data moved, in its ", code("rule"),
+        " field; the leaves above are drawn by replaying it."),
+      p("An axis-rule histogram keeps no cells, so it cannot be stored as a blob or merged, and MDE, which " +
+        "compares it with cells on the widest-side paving, refuses it. LOO-CV and penalised selection work as " +
+        "before, and so does scoring below."),
+    )
 
   private def scoringPart: HtmlElement =
     div(
@@ -240,6 +276,7 @@ object Main:
             span(cls := "pl", "log-likelihood - leaves / tau"), " (higher is better), each on its own scale; " +
             "the dashed line is the histogram drawn."))),
       p(cls := "result", child.text <-- summary.signal),
+      axesPart,
       h2("The SQL"),
       p("Everything above is these statements, run by DuckDB-WASM with the rp extension:"),
       pre(cls("empty") <-- script.signal.map(_.isEmpty), child.text <-- script.signal),

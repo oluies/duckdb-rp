@@ -40,6 +40,34 @@ object PlaygroundTests extends TestSuite:
         assert(math.abs(r.width * r.height - 2.0 / (1 << d)) < 1e-12)
     }
 
+    test("an axis rule moves a node's cut; the others take their own box's first widest side") {
+      val (lo, hi) = (Vector(0.0, 0.0), Vector(1.0, 1.0))
+      val rootOnY = Map(BigInt(1) -> 1)
+      // without a rule the root of the unit square is cut on x; with {1 -> 1} on y
+      assert(Geometry.rect(BigInt(2), lo, hi) == Rect(0, 0.5, 0, 1))
+      assert(Geometry.rect(BigInt(2), lo, hi, rootOnY) == Rect(0, 1, 0, 0.5))
+      assert(Geometry.rect(BigInt(3), lo, hi, rootOnY) == Rect(0, 1, 0.5, 1))
+      // below the moved root the box is 1 x 0.5: its first widest side is x
+      assert(Geometry.rect(BigInt(4), lo, hi, rootOnY) == Rect(0, 0.5, 0, 0.5))
+      assert(Geometry.rect(BigInt(7), lo, hi, rootOnY) == Rect(0.5, 1, 0.5, 1))
+      // an empty rule is the widest-side paving at every depth
+      for l <- 1 until 64 do assert(Geometry.rect(BigInt(l), Lo2, Hi2, Map.empty) == Geometry.rect(BigInt(l), Lo2, Hi2))
+      // the leaves under a rule still tile the square: 4, 5 and 3 (areas 1/4, 1/4, 1/2)
+      val area = Seq(4, 5, 3).map(l => { val r = Geometry.rect(BigInt(l), lo, hi, rootOnY); r.width * r.height }).sum
+      assert(math.abs(area - 1.0) < 1e-12)
+    }
+
+    test("axes := 'data' in the SQL, and the settings rp refuses") {
+      val s = Settings(Datasets.stripes, 1000, 20, "seb", 10, "loocv", 1.0, axes = "data", guard = 2)
+      assert(Sql.histogram(s).endsWith("threshold := 10.0, axes := 'data', guard := 2) AS h FROM pts"))
+      assert(!Sql.histogram(s.copy(axes = "widest")).contains("axes"))
+      assert(s.problem.isEmpty && s.copy(axes = "widest", method = "mde").problem.isEmpty)
+      assert(s.copy(priority = "spc").problem.exists(_.contains("priority seb")))
+      assert(s.copy(method = "mde").problem.exists(_.contains("MDE")))
+      assert(Sql.rule.contains("unnest(shown.h.rule)"))
+      assert(Datasets.all.map(_.name).exists(_.startsWith("Staircase")) && Datasets.all.contains(Datasets.stripes))
+    }
+
     test("colour scale") {
       assert(Colour.ramp(0) == "rgb(68, 1, 84)" && Colour.ramp(1) == "rgb(253, 231, 37)")
       assert(Colour.ramp(-3) == Colour.ramp(0) && Colour.ramp(Double.NaN) == Colour.ramp(0))

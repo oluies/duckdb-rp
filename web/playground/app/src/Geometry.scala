@@ -21,19 +21,31 @@ object Geometry:
 
   def depthOf(label: BigInt): Int = label.bitLength - 1
 
-  /** The box of a node: replays its path from the root, as rp_cell does for a point. */
-  def box(label: BigInt, lo: Vector[Double], hi: Vector[Double]): (Vector[Double], Vector[Double]) =
+  /** rho_0: the first widest side (ties to the lowest index). */
+  def firstWidest(widths: IndexedSeq[Double]): Int =
+    widths.indices.foldLeft(0)((best, j) => if widths(best) < widths(j) then j else best)
+
+  /** The box of a node: replays its path from the root, as rp_cell does for a point. Under an axis rule
+    * (axes := 'data'; the histogram's `rule`, node -> axis for the cuts the data moved) a listed node is cut
+    * along its axis, every other one along the first widest side of its own box (rp's CellOfRule); with no
+    * rule that is the split order by depth.
+    */
+  def box(label: BigInt, lo: Vector[Double], hi: Vector[Double],
+          rule: Map[BigInt, Int] = Map.empty): (Vector[Double], Vector[Double]) =
     val depth = depthOf(label)
-    val order = splitOrder(lo, hi, depth)
-    (0 until depth).foldLeft((lo, hi)) { case ((l, h), step) =>
-      val axis = order(step)
+    val widths = lo.indices.map(i => hi(i) - lo(i)).toArray // halved exactly, as rp's side lengths
+    val (l, h, _) = (0 until depth).foldLeft((lo, hi, BigInt(1))) { case ((l, h, node), step) =>
+      val axis = rule.getOrElse(node, firstWidest(widths.toIndexedSeq))
+      widths(axis) /= 2
       val mid = (l(axis) + h(axis)) / 2.0
-      if label.testBit(depth - 1 - step) then (l.updated(axis, mid), h) else (l, h.updated(axis, mid))
+      val right = label.testBit(depth - 1 - step)
+      if right then (l.updated(axis, mid), h, node * 2 + 1) else (l, h.updated(axis, mid), node * 2)
     }
+    (l, h)
 
   /** The rectangle of a node of a 2-D paving. */
-  def rect(label: BigInt, lo: Vector[Double], hi: Vector[Double]): Rect =
-    val (l, h) = box(label, lo, hi)
+  def rect(label: BigInt, lo: Vector[Double], hi: Vector[Double], rule: Map[BigInt, Int] = Map.empty): Rect =
+    val (l, h) = box(label, lo, hi, rule)
     Rect(l(0), h(0), l(1), h(1))
 
   /** The depth-`depth` cell of x, as rp_cell computes it: None outside the closed root box or for NaN. */

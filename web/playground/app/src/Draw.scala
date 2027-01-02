@@ -14,22 +14,24 @@ object Draw:
   def token(name: String): String =
     dom.window.getComputedStyle(dom.document.documentElement).getPropertyValue(name).trim
 
-  def histogram(canvas: dom.HTMLCanvasElement, leaves: Seq[LeafRow], xy: Array[Double], showPoints: Boolean): Unit =
+  def histogram(canvas: dom.HTMLCanvasElement, leaves: Seq[LeafRow], rule: Map[BigInt, Int], xy: Array[Double],
+                showPoints: Boolean): Unit =
     val size = math.max(1.0, canvas.clientWidth * dom.window.devicePixelRatio)
     canvas.width = size.toInt
     canvas.height = size.toInt
     val ctx = canvas.getContext("2d").asInstanceOf[dom.CanvasRenderingContext2D]
     ctx.clearRect(0, 0, size, size)
-    drawLeaves(ctx, leaves, size)
+    drawLeaves(ctx, leaves, rule, size)
     if showPoints then drawPoints(ctx, xy, size)
 
-  private def drawLeaves(ctx: dom.CanvasRenderingContext2D, leaves: Seq[LeafRow], size: Double): Unit =
+  private def drawLeaves(ctx: dom.CanvasRenderingContext2D, leaves: Seq[LeafRow], rule: Map[BigInt, Int],
+                         size: Double): Unit =
     if leaves.nonEmpty then
       val (lo, hi) = (leaves.map(_.density).min, leaves.map(_.density).max)
       ctx.strokeStyle = token("--line")
       ctx.lineWidth = math.max(0.5, size / 900)
       for leaf <- leaves do
-        val r = Geometry.rect(leaf.label, Lo, Hi)
+        val r = Geometry.rect(leaf.label, Lo, Hi, rule)
         val (x, y, w, h) = (r.x0 * size, (1 - r.y1) * size, r.width * size, r.height * size)
         ctx.fillStyle = Colour.ramp(Colour.position(leaf.density, lo, hi))
         ctx.fillRect(x, y, w, h)
