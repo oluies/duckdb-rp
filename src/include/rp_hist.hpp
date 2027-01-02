@@ -89,6 +89,18 @@ public:
 	size_t size() const {
 		return size_;
 	}
+	//! The heap bytes of its table (the slots; 16 bytes each).
+	size_t Bytes() const {
+		return slots_.capacity() * sizeof(slots_[0]);
+	}
+	//! Whether inserting one more key doubles the table (operator[] on a new key).
+	bool Full() const {
+		return (size_ + 1) * 5 > slots_.size() * 4;
+	}
+	//! The bytes of the table after that doubling (both tables are held while it rehashes).
+	size_t GrownBytes() const {
+		return (slots_.empty() ? 16 : slots_.size() * 2) * sizeof(std::pair<uint64_t, uint64_t>);
+	}
 	void clear() {
 		std::vector<std::pair<uint64_t, uint64_t>>().swap(slots_);
 		size_ = 0;
@@ -146,11 +158,21 @@ public:
 	//! depth < 0 (the default): never dense. dense_from = 0: the default threshold, 2^depth / 8.
 	explicit CellCounts(int depth = -1, uint64_t dense_from = 0);
 
+	//! Called before the counts grow, with their bytes at the peak of that growth (a flat table's doubling: both
+	//! tables; the switch to the dense array: the array and the table). It may throw to refuse: the table has not
+	//! grown then, though in Add the cell that triggered the switch is already counted. rp_histogram reserves the
+	//! bytes in DuckDB's buffer pool.
+	using Grow = std::function<void(size_t peak_bytes)>;
+	void OnGrow(Grow grow) {
+		grow_ = std::move(grow);
+	}
+
 	void Add(const Label &l) {
 		if (!dense_.empty()) {
 			AddDense(l);
 			return;
 		}
+		BeforeInsert(l);
 		uint64_t &c = l.hi == 0 ? flat_[l.lo] : map_[l];
 		distinct_ += c == 0;
 		c++;
@@ -178,10 +200,20 @@ public:
 	bool IsDense() const {
 		return !dense_.empty();
 	}
+	//! Its heap bytes now, in O(number of kept tables): the flat table, the tables kept by Absorb, the dense array,
+	//! and the deep-label map (its nodes estimated at kMapNodeBytes each). Grows only at a table's doubling, the
+	//! switch to the array, or a new deep label; the caller counts it against memory_limit (rp_histogram).
+	size_t Bytes() const;
+	static constexpr size_t kMapNodeBytes = 64; //!< an unordered_map node of (Label, count): key, value, link, hash
 
 	uint64_t skipped = 0;
 
 private:
+	void BeforeInsert(const Label &l) const {
+		if (grow_ && l.hi == 0 && flat_.Full()) {
+			grow_(Bytes() + flat_.GrownBytes());
+		}
+	}
 	void AddDense(const Label &l) {
 		uint64_t &c = dense_[Index(l)];
 		distinct_ += c == 0;
@@ -221,6 +253,7 @@ private:
 	std::vector<FlatMap64> parts_;                       //!< other states' tables, kept by Absorb
 	std::unordered_map<Label, uint64_t, LabelHash> map_; //!< deeper labels
 	std::vector<uint64_t> dense_;
+	Grow grow_;
 };
 
 //! Called now and then during long loops; returns true to stop (the query was interrupted).

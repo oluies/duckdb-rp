@@ -13,12 +13,19 @@
 // State: depth-D label -> count (rp::CellCounts), heap-allocated: a hash map that becomes a dense array of 2^D
 // counters once it holds 2^D / 8 cells (D <= 26). Combine adds counts per label, so the result is the same on any
 // number of threads; finalize sorts the cells and builds the tree.
+//
+// Memory: the states and finalize's sorted cells live on the heap, outside DuckDB's buffer pool, which memory_limit
+// bounds. So they are reserved in the pool (MemoryTag::EXTENSION, their row in duckdb_memory()) as they grow: the
+// pool evicts and other operators spill for them, and a state that does not fit stops the query with an error that
+// names rp_histogram_stream (whose GROUP BY spills), instead of the process growing past the limit. As duckdb-acl's
+// PoolHeld (hugr-lab/duckdb-acl, acl_pool_bytes.hpp).
 #include "duckdb.h"
 #include "duckdb.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/function/aggregate_function.hpp"
 #include "duckdb/function/cast/default_casts.hpp"
 #include "duckdb/main/client_context.hpp"
+#include "duckdb/storage/buffer_manager.hpp"
 #include "duckdb/parallel/task_scheduler.hpp"
 #include "duckdb/main/extension/extension_loader.hpp"
 #include "rp_axisrule.hpp"
@@ -72,8 +79,17 @@ struct HistBindData : public FunctionData {
 	ClientContext &context;
 };
 
+//! A state's counts and the bytes of DuckDB's buffer pool held for them; on the heap, so the reservation moves with
+//! the counts when Combine takes a state over, and CellCounts' growth hook keeps pointing at it.
+struct Counted {
+	explicit Counted(int depth) : counts(depth) {
+	}
+	rp::CellCounts counts;
+	idx_t reserved = 0;
+};
+
 struct HistState {
-	rp::CellCounts *counts;
+	Counted *counts;
 };
 
 const HistBindData &Bound(AggregateInputData &input) {
@@ -154,6 +170,59 @@ unique_ptr<FunctionData> Bind(BindAggregateFunctionInput &input) {
 	}
 }
 
+//! Bytes held in DuckDB's buffer pool for memory the pool cannot see, given back when it goes out of scope.
+class PoolBytes {
+public:
+	explicit PoolBytes(ClientContext &context) : buffers_(BufferManager::GetBufferManager(context)) {
+	}
+	PoolBytes(const PoolBytes &) = delete;
+	PoolBytes &operator=(const PoolBytes &) = delete;
+	~PoolBytes() {
+		buffers_.FreeReservedMemory(held_);
+	}
+	//! Holds `bytes` from now on: reserves more (the pool evicts for it) or gives back the rest.
+	void To(idx_t bytes) {
+		Move(buffers_, held_, bytes);
+	}
+	//! held -> bytes; an error naming rp_histogram_stream when the pool has no room.
+	static void Move(BufferManager &buffers, idx_t &held, idx_t bytes) {
+		if (bytes < held) {
+			buffers.FreeReservedMemory(held - bytes);
+			held = bytes;
+			return;
+		}
+		try {
+			buffers.ReserveMemory(bytes - held);
+		} catch (std::exception &ex) { // DuckDB's exception types do not match across the extension's boundary
+			ErrorData e(ex);
+			if (e.Type() != ExceptionType::OUT_OF_MEMORY) {
+				throw;
+			}
+			throw OutOfMemoryException("rp_histogram: its cell counts need %s, past memory_limit (%s, %s in use): use "
+			                           "rp_histogram_stream, whose GROUP BY spills, a smaller D, or a larger "
+			                           "memory_limit (%s)",
+			                           StringUtil::BytesToHumanReadableString(bytes),
+			                           StringUtil::BytesToHumanReadableString(buffers.GetMaxMemory()),
+			                           StringUtil::BytesToHumanReadableString(buffers.GetUsedMemory()), e.RawMessage());
+		}
+		held = bytes;
+	}
+
+private:
+	BufferManager &buffers_;
+	idx_t held_ = 0;
+};
+
+//! Brings a reservation to `need` bytes and an eighth (so a deep-label map, which grows by the entry, reserves now
+//! and then): when they passed it, or fell below four fifths of it. The growth hook reserved the peak, old and new
+//! table (3x the old one, or the table and the dense array), so after it this gives back down to 9/8 of what is held.
+void Account(Counted &c, BufferManager &buffers) {
+	const idx_t need = c.counts.Bytes();
+	if (need > c.reserved || need + need / 4 < c.reserved) {
+		PoolBytes::Move(buffers, c.reserved, need + need / 8);
+	}
+}
+
 idx_t StateSize(AggregateStateInput &) {
 	return sizeof(HistState);
 }
@@ -166,9 +235,16 @@ void Initialize(AggregateStateInput &, data_ptr_t *states, idx_t count) {
 
 rp::CellCounts &Counts(HistState &state, const HistBindData &bound) {
 	if (!state.counts) {
-		state.counts = new rp::CellCounts(bound.axes.CountDepth(bound.paving));
+		auto *c = new Counted(bound.axes.CountDepth(bound.paving));
+		auto *buffers = &BufferManager::GetBufferManager(bound.context);
+		c->counts.OnGrow([c, buffers](size_t peak) { // reserved before the table doubles or the array is allocated
+			if (peak > c->reserved) {
+				PoolBytes::Move(*buffers, c->reserved, peak);
+			}
+		});
+		state.counts = c;
 	}
-	return *state.counts;
+	return state.counts->counts;
 }
 
 void CheckMaxCells(const rp::CellCounts &counts, uint64_t max_cells) {
@@ -202,6 +278,7 @@ void Update(Vector inputs[], AggregateInputData &aggr, idx_t, Vector &state_vect
 	auto xs = inputs[0].Values<VectorListType<double>>();
 	auto states = state_vector.Values<HistState *>();
 	vector<double> point(idx_t(bound.paving.d)), work(2 * idx_t(bound.paving.d));
+	auto &buffers = BufferManager::GetBufferManager(bound.context);
 	for (idx_t i = 0; i < count; i++) {
 		auto x = xs[i];
 		if (!x.IsValid()) {
@@ -215,6 +292,7 @@ void Update(Vector inputs[], AggregateInputData &aggr, idx_t, Vector &state_vect
 		if (in_box) {
 			counts.Add(label);
 			CheckMaxCells(counts, bound.max_cells);
+			Account(*states[i].GetValue()->counts, buffers); // deep labels grow without the hook; a peak is past
 		} else {
 			counts.skipped++;
 		}
@@ -232,22 +310,25 @@ void Combine(Vector &source, Vector &target, AggregateInputData &aggr, idx_t cou
 			continue;
 		}
 		if (!tgt.counts && destructive) {
-			tgt.counts = src.counts; // take it over; the source is not used again
+			tgt.counts = src.counts; // take it over, with its reservation; the source is not used again
 			src.counts = nullptr;
 			continue;
 		}
 		try {
 			if (destructive) { // keeps the source's table (depth 27..63) for Finalize to merge in parallel
-				Counts(tgt, Bound(aggr)).Absorb(std::move(*src.counts));
+				Counts(tgt, Bound(aggr)).Absorb(std::move(src.counts->counts));
 			} else {
-				Counts(tgt, Bound(aggr)).Merge(*src.counts);
+				Counts(tgt, Bound(aggr)).Merge(src.counts->counts);
 			}
 		} catch (const rp::Error &e) {
 			throw InvalidInputException("rp_histogram: %s", e.what());
 		}
-		if (!tgt.counts->HasParts()) { // with kept tables Distinct() is an upper bound: Build checks the true count
-			CheckMaxCells(*tgt.counts, Bound(aggr).max_cells);
+		if (!tgt.counts->counts.HasParts()) { // kept tables: Distinct() is an upper bound, Build checks the true count
+			CheckMaxCells(tgt.counts->counts, Bound(aggr).max_cells);
 		}
+		auto &buffers = BufferManager::GetBufferManager(Bound(aggr).context);
+		Account(*src.counts, buffers); // Absorb emptied it
+		Account(*tgt.counts, buffers);
 	}
 }
 
@@ -297,28 +378,37 @@ rp::Histogram Build(const HistBindData &bound, const rp::CellCounts &counts) {
 	}
 }
 
+constexpr idx_t kFinalizeBytesPerCell = 56;
+
 void Finalize(Vector &state_vector, AggregateFinalizeInputData &finalize, Vector &result, idx_t count, idx_t offset) {
 	const auto &bound = finalize.bind_data->Cast<HistBindData>();
 	auto states = state_vector.Values<HistState *>();
 	auto out = reinterpret_cast<duckdb_vector>(&result);
 	for (idx_t i = 0; i < count; i++) {
-		auto *counts = states[i].GetValue()->counts;
+		auto *counts = states[i].GetValue()->counts ? &states[i].GetValue()->counts->counts : nullptr;
 		// no non-NULL row: NULL, as sum() of nothing. Rows with no point in the box give n = 0, keeping n_skipped,
 		// so that merges count every skipped row
 		if (!counts) {
 			rp_write_histogram_null(out, offset + i);
 			continue;
 		}
+		// the sorted cells (24 bytes each), the pairs and the radix sort's buffer or the merge's entries (32), then
+		// the tree's prefix sums and leaves (32 at most), until the histogram is written
+		PoolBytes sorted(bound.context);
+		sorted.To(idx_t(counts->Distinct()) * kFinalizeBytesPerCell);
 		rp_write_histogram(out, offset + i, Build(bound, *counts));
 	}
 }
 
-void Destroy(Vector &state_vector, AggregateInputData &, idx_t count) {
+void Destroy(Vector &state_vector, AggregateInputData &aggr, idx_t count) {
 	auto states = state_vector.Values<HistState *>();
 	for (idx_t i = 0; i < count; i++) {
 		auto &state = *states[i].GetValue();
-		delete state.counts;
-		state.counts = nullptr;
+		if (state.counts) {
+			PoolBytes::Move(BufferManager::GetBufferManager(Bound(aggr).context), state.counts->reserved, 0);
+			delete state.counts;
+			state.counts = nullptr;
+		}
 	}
 }
 

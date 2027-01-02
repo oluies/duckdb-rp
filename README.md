@@ -56,6 +56,8 @@ A locally built extension is unsigned: start DuckDB with `-unsigned` (the CLI) o
 - The STRUCT keeps the depth-D cells, so `rp_merge_states` is exact and the result is the same on any number of
   threads. `make compare_reference` runs the Scala/Spark reference next to rp: leaves, coarsening paths,
   log-likelihood and LOO-CV agree exactly.
+- `rp_histogram` counts its states in DuckDB's buffer pool (`duckdb_memory()`, tag `EXTENSION`) and stops at
+  `memory_limit` with an error naming `rp_histogram_stream`, which spills, instead of growing past it.
 - `keep_cells := false` leaves the cells out (`cells` is NULL). Densities, leaves, the coarsening path and the
   selection are the same; storing with `rp_to_blob`, and so merging, needs the cells and fails.
 - `axes := 'data'` lets the data choose each node's split axis (an axis-rule paving, NOTES.md Section 21, checked

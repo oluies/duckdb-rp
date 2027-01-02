@@ -14,6 +14,25 @@ that the results did not change (the same histogram, blob or leaf counts), and s
 are `benchmark/run.sh`, `make examples` (its notebook prints the time of every stage), `make examples_fullsize`,
 and the scripts quoted in the pull requests.
 
+## 2027-01-02: rp_histogram counts its states against memory_limit
+
+The aggregate's states (the flat table of cells, the dense array, the tables kept for the parallel merge) and
+finalize's sorted copy of the cells were plain heap memory, which DuckDB's `memory_limit` does not bound: it bounds
+the buffer pool. They are now reserved in the pool under `MemoryTag::EXTENSION`, as duckdb-acl's `PoolHeld` does, and
+before they grow (a table's doubling holds both tables; the switch to the dense array holds both): the pool evicts
+for them, and a state that does not fit stops the query with an error naming `rp_histogram_stream`. 10^7 points,
+d = 2, D = 40 (about 10^7 distinct cells), `keep_cells := false`, 8 threads, one run each:
+
+| | before | after |
+|---|---|---|
+| `memory_limit = '200MB'`: peak RSS | 1,157 MiB, and the query succeeded | 168 MiB: refused early, naming `rp_histogram_stream` |
+| `memory_limit = '2GB'`: peak RSS | 1,157 MiB | 1,155 MiB (the same 1,238,367 leaves) |
+| time, the default limit (18 threads), two runs each, interleaved | 0.73-0.80 s | 0.69 s |
+
+With `keep_cells := true` under 200 MB the old code also failed, but only when DuckDB's allocator wrote the 256 MiB
+result list, after the states had peaked at 1,088 MiB. Not counted yet: `rp_select`'s path and MDE state, the
+histograms `rp_density` and `rp_density_scan` cache per thread, and the axis-rule fit's keys beyond finalize's copy.
+
 ## 2026-12-30: rp_select(method := 'mde') builds its atoms by a sweep, not hash lookups ([#73](https://github.com/oluies/duckdb-rp/pull/73))
 
 getMDE's rounds were dominated by building the atoms of the candidates' leaves (72% of the samples): every

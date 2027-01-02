@@ -423,6 +423,37 @@ std::vector<std::pair<uint64_t, uint64_t>> Pairs(const rp::CellCounts &c) {
 	return out;
 }
 
+void TestCellCountsBytes() {
+	// what rp_histogram counts against memory_limit: 0 when empty, growing with the distinct cells, 2^D counters once
+	// dense, deep labels by node, and tables kept by Absorb moving with them
+	rp::CellCounts empty(10);
+	CHECK(empty.Bytes() == 0);
+	rp::CellCounts flat(40);
+	size_t before = 0;
+	for (uint64_t i = 0; i < 100000; i++) {
+		flat.Add(Label {0, (uint64_t(1) << 40U) + i * 7919});
+		CHECK(flat.Bytes() >= before);
+		before = flat.Bytes();
+	}
+	CHECK(flat.Bytes() >= 100000 * 16 && flat.Bytes() <= 100000 * 16 * 4); // 80% load at most, doubling
+	rp::CellCounts dense(12, 1);
+	dense.Add(Label {0, (uint64_t(1) << 12U) + 5});
+	CHECK(dense.IsDense() && dense.Bytes() == (size_t(1) << 12U) * sizeof(uint64_t));
+	rp::CellCounts deep(100);
+	for (uint64_t i = 0; i < 1000; i++) {
+		deep.Add(Label {uint64_t(1) << 36U, i});
+	}
+	CHECK(deep.Bytes() >= 1000 * rp::CellCounts::kMapNodeBytes);
+	rp::CellCounts a(40), b(40);
+	for (uint64_t i = 0; i < 5000; i++) {
+		a.Add(Label {0, (uint64_t(1) << 40U) + i});
+		b.Add(Label {0, (uint64_t(1) << 40U) + i + 5000});
+	}
+	const size_t sum = a.Bytes() + b.Bytes();
+	a.Absorb(std::move(b));
+	CHECK(a.HasParts() && a.Bytes() == sum && b.Bytes() == 0);
+}
+
 void TestDenseCounts() {
 	// labels of depth 12 (4096 cells), 20000 draws, some cells hit many times
 	const int depth = 12;
@@ -1263,6 +1294,7 @@ void RunHistTests() {
 	TestCorruption();
 	TestValidateTree();
 	TestDenseCounts();
+	TestCellCountsBytes();
 	TestCountOverflow();
 	TestFlatMap();
 	TestFlatMapErase();
