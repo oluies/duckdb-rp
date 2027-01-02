@@ -70,6 +70,11 @@ while count > threshold, default 10) or `'spc'` (split while count > n/2 or
 `keep_cells` must be constants. It returns NULL for no rows (or only NULL rows). Rows that all fall outside the box give a histogram
 with `n = 0`, no cells and no leaves, which keeps `n_skipped`, so merges count every skipped row.
 
+The aggregate's states live outside DuckDB's buffer pool, so they are counted in it as they grow (`duckdb_memory()`,
+tag `EXTENSION`), reserved before a table doubles: the pool evicts and other operators spill for them, and a state
+that does not fit under `memory_limit` stops the query with an error naming `rp_histogram_stream`, whose GROUP BY
+spills. So is finalize's sorted copy of the cells.
+
 `keep_cells := false` returns the tree alone, with `cells` NULL. The leaves are the same, and `rp_density`,
 `rp_leaves`, `rp_coarsening_path` and `rp_select` give the same results. `rp_to_blob` fails, because storing and
 merging need the cells. Use it when there are many distinct cells and you will not merge: at 10⁸ cells the peak

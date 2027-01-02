@@ -138,13 +138,30 @@ size_t CellCounts::Index(const Label &l) const {
 	return size_t(l.lo - base);
 }
 
+size_t CellCounts::Bytes() const {
+	size_t bytes = flat_.Bytes() + dense_.capacity() * sizeof(uint64_t);
+	if (!map_.empty()) { // an empty map holds no heap (libstdc++ still reports one inline bucket)
+		bytes += map_.size() * kMapNodeBytes + map_.bucket_count() * sizeof(void *);
+	}
+	for (const auto &p : parts_) {
+		bytes += p.Bytes();
+	}
+	return bytes;
+}
+
 void CellCounts::AddCount(const Label &l, uint64_t c) {
+	if (dense_.empty()) {
+		BeforeInsert(l);
+	}
 	uint64_t &slot = !dense_.empty() ? dense_[Index(l)] : l.hi == 0 ? flat_[l.lo] : map_[l];
 	distinct_ += slot == 0 && c != 0;
 	slot = AddCounts(slot, c);
 }
 
 void CellCounts::ToDense() {
+	if (grow_) { // a refusal throws out of here, and the query ends; dense_from_ is left as it was
+		grow_(Bytes() + (size_t(1) << unsigned(depth_)) * sizeof(uint64_t));
+	}
 	dense_from_ = UINT64_MAX;
 	try {
 		dense_.assign(size_t(1) << unsigned(depth_), 0);

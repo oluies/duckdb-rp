@@ -1,0 +1,74 @@
+# name: test/sql/rp_memory.test
+# description: rp_histogram's states are counted in DuckDB's buffer pool (memory_limit, duckdb_memory()'s EXTENSION)
+# group: [sql]
+
+require rp
+
+# 2 million distinct cells need a table of 2^22 slots (64 MiB) in one state: past a 40 MB limit the aggregate stops
+# before growing, with an error naming rp_histogram_stream, where it used to grow past the limit
+statement ok
+SET memory_limit = '40MB';
+
+statement ok
+SET threads = 1;
+
+statement error
+SELECT rp_histogram([(i * 0.6180339887498949) % 1, (i * 0.7548776662466927) % 1], [0.0, 0.0], [1.0, 1.0], 40,
+    keep_cells := false).n FROM range(2000000) t(i);
+----
+<REGEX>:.*rp_histogram: its cell counts need .* past memory_limit .* use rp_histogram_stream.*
+
+# the refused query gave its reservations back
+query I
+SELECT coalesce(sum(memory_usage_bytes), 0) FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+# many small states (GROUP BY) fit: each reserves what its own table holds
+query II
+SELECT count(*), sum(n) FROM (SELECT g, rp_histogram([(i * 0.6180339887498949) % 1, (i * 0.7548776662466927) % 1],
+    [0.0, 0.0], [1.0, 1.0], 40, keep_cells := false).n AS n FROM range(200000) t(i), (SELECT i % 5000 AS g) GROUP BY g);
+----
+5000	200000
+
+query I
+SELECT coalesce(sum(memory_usage_bytes), 0) FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+# the same 2 million points fit a larger limit
+statement ok
+SET memory_limit = '1GB';
+
+query I
+SELECT rp_histogram([(i * 0.6180339887498949) % 1, (i * 0.7548776662466927) % 1], [0.0, 0.0], [1.0, 1.0], 40,
+    keep_cells := false).n FROM range(2000000) t(i);
+----
+2000000
+
+query I
+SELECT coalesce(sum(memory_usage_bytes), 0) FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
+
+# on several threads (Combine hands states over and Absorb empties them) and with a dense state (D = 20: an array of
+# 2^20 counters, reserved before the switch), every reservation is given back
+statement ok
+SET threads = 4;
+
+query I
+SELECT rp_histogram([(i * 0.6180339887498949) % 1, (i * 0.7548776662466927) % 1], [0.0, 0.0], [1.0, 1.0], 40,
+    keep_cells := false).n FROM range(2000000) t(i);
+----
+2000000
+
+query I
+SELECT rp_histogram([(i * 0.6180339887498949) % 1, (i * 0.7548776662466927) % 1], [0.0, 0.0], [1.0, 1.0], 20,
+    keep_cells := false).n FROM range(2000000) t(i);
+----
+2000000
+
+query I
+SELECT coalesce(sum(memory_usage_bytes), 0) FROM duckdb_memory() WHERE tag = 'EXTENSION';
+----
+0
