@@ -68,11 +68,33 @@ object PlaygroundTests extends TestSuite:
       assert(Datasets.all.map(_.name).exists(_.startsWith("Staircase")) && Datasets.all.contains(Datasets.stripes))
     }
 
+    test("each data set's true density integrates to about 1 over the unit square") {
+      for d <- Datasets.all do
+        val m = Truth.mass(Truth.raster(d.density, 256))
+        assert(m > 0.97 && m < 1.01) // the Gaussian tails outside the square are lost
+    }
+
+    test("the histogram raster follows the rule, and L1 measures the distance") {
+      val n = 64
+      val uniform = Truth.raster(Datasets.uniform.density, n)
+      val root = Seq(LeafRow(BigInt(1), 0, 10, 1.0, 1.0))
+      assert(Truth.l1(Truth.histogram(root, Map.empty, n), uniform) < 1e-12)
+      // the root cut on y: density 1.5 below y = 1/2 and 0.5 above (rows of the top half come first)
+      val halves = Seq(LeafRow(BigInt(2), 1, 3, 0.5, 1.5), LeafRow(BigInt(3), 1, 1, 0.5, 0.5))
+      val h = Truth.histogram(halves, Map(BigInt(1) -> 1), n)
+      assert(h(0) == 0.5 && h(n * n - 1) == 1.5 && math.abs(Truth.mass(h) - 1.0) < 1e-12)
+      assert(math.abs(Truth.l1(h, uniform) - 0.5) < 1e-12) // |1.5 - 1| / 2 + |0.5 - 1| / 2
+      // the same leaves under no rule are cut on x instead
+      val v = Truth.histogram(halves, Map.empty, n)
+      assert(v(0) == 1.5 && v(n - 1) == 0.5)
+    }
+
     test("colour scale") {
       assert(Colour.ramp(0) == "rgb(68, 1, 84)" && Colour.ramp(1) == "rgb(253, 231, 37)")
       assert(Colour.ramp(-3) == Colour.ramp(0) && Colour.ramp(Double.NaN) == Colour.ramp(0))
       assert(Colour.position(10, 1, 100) == 0.5)
       assert(Colour.position(5, 5, 5) == 0.0)
+      assert(Colour.rgb(0) == (68, 1, 84) && Colour.ramp(0.5) == { val (r, g, b) = Colour.rgb(0.5); s"rgb($r, $g, $b)" })
     }
 
     test("SQL uses rp's named parameters and the unit square") {
