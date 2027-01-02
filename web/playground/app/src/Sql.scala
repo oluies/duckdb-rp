@@ -1,9 +1,10 @@
 package rpplay
 
 /** A 2-D data set, generated inside DuckDB from range(n) with hash-based uniforms (deterministic, as in the
-  * extension's tests). Points may fall outside the unit square; rp_histogram counts them as n_skipped.
+  * extension's tests), and the density its points are drawn from (Truth). Points may fall outside the unit
+  * square; rp_histogram counts them as n_skipped.
   */
-final case class Dataset(name: String, point: String)
+final case class Dataset(name: String, point: String, density: (Double, Double) => Double)
 
 object Datasets:
   /** A uniform in (0, 1) from hash(i, k). */
@@ -11,15 +12,21 @@ object Datasets:
   /** A standard normal (Box-Muller) from the uniforms k and k + 1. */
   def gauss(k: Int): String = s"(sqrt(-2 * ln(${u(k)})) * cos(2 * pi() * ${u(k + 1)}))"
 
-  val uniform: Dataset = Dataset("Uniform", s"[${u(0)}, ${u(1)}]")
+  private def inUnit(v: Double): Boolean = v > 0 && v < 1
+  import Truth.phi
+
+  val uniform: Dataset = Dataset("Uniform", s"[${u(0)}, ${u(1)}]", (x, y) => if inUnit(x) && inUnit(y) then 1 else 0)
+  private val (mx, my) = (Vector(0.3, 0.7, 0.45), Vector(0.3, 0.55, 0.78))
   val mixture: Dataset = Dataset(
     "Gaussian mixture (3 components)",
     s"[[0.3, 0.7, 0.45][i % 3 + 1] + 0.07 * ${gauss(0)}, [0.3, 0.55, 0.78][i % 3 + 1] + 0.07 * ${gauss(2)}]",
+    (x, y) => (0 until 3).map(k => phi(x, mx(k), 0.07) * phi(y, my(k), 0.07)).sum / 3,
   )
   /** A curved, correlated band: y follows a parabola in x. */
   val banana: Dataset = Dataset(
     "Banana (correlated)",
     s"[0.5 + 0.4 * (2 * ${u(0)} - 1), 0.2 + 0.6 * (2 * ${u(0)} - 1) ** 2 + 0.04 * ${gauss(1)}]",
+    (x, y) => if x > 0.1 && x < 0.9 then phi(y, 0.2 + 0.6 * math.pow((x - 0.5) / 0.4, 2), 0.04) / 0.8 else 0,
   )
   /** Flat steps at four heights: along x the density only changes where a step ends, along y it is a thin line.
     * With axes := 'data' LOO-CV picks a third of the leaves axes widest needs (171 against 575, at n = 10^4,
@@ -28,6 +35,7 @@ object Datasets:
   val staircase: Dataset = Dataset(
     "Staircase (flat steps at four heights)",
     s"[${u(0)}, 0.125 + 0.25 * floor(4 * ${u(0)}) + 0.01 * ${gauss(1)}]",
+    (x, y) => if inUnit(x) then phi(y, 0.125 + 0.25 * math.floor(4 * x), 0.01) else 0,
   )
   /** Nine thin horizontal stripes: all the structure is along y. With axes := 'data' half the leaves (803 against
     * 1,625) and a held-out log-likelihood 0.11 higher per point, at the settings above.
@@ -35,6 +43,7 @@ object Datasets:
   val stripes: Dataset = Dataset(
     "Many fine stripes (9 horizontal)",
     s"[${u(0)}, (floor(9 * ${u(3)}) + 0.5) / 9 + 0.006 * ${gauss(1)}]",
+    (x, y) => if inUnit(x) then (0 until 9).map(k => phi(y, (k + 0.5) / 9, 0.006)).sum / 9 else 0,
   )
   val all: Vector[Dataset] = Vector(uniform, mixture, banana, staircase, stripes)
 

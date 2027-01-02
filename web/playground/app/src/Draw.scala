@@ -37,6 +37,32 @@ object Draw:
         ctx.fillRect(x, y, w, h)
         if w > 3 && h > 3 then ctx.strokeRect(x, y, w, h)
 
+  /** A density raster (Truth, row 0 at the top) on the histogram's colour scale [lo, hi]: pixels below lo, the
+    * least density among the leaves, stay blank as the histogram's empty regions do.
+    */
+  def raster(canvas: dom.HTMLCanvasElement, values: Array[Double], n: Int, lo: Double, hi: Double): Unit =
+    val size = math.max(1.0, canvas.clientWidth * dom.window.devicePixelRatio)
+    canvas.width = size.toInt
+    canvas.height = size.toInt
+    val ctx = canvas.getContext("2d").asInstanceOf[dom.CanvasRenderingContext2D]
+    ctx.clearRect(0, 0, size, size)
+    if values.length == n * n && hi > 0 then
+      val off = dom.document.createElement("canvas").asInstanceOf[dom.HTMLCanvasElement]
+      off.width = n
+      off.height = n
+      val octx = off.getContext("2d").asInstanceOf[dom.CanvasRenderingContext2D]
+      val img = octx.createImageData(n, n)
+      val data = img.data
+      for i <- 0 until n * n if values(i) >= lo do
+        val (r, g, b) = Colour.rgb(Colour.position(values(i), lo, hi))
+        data(4 * i) = r
+        data(4 * i + 1) = g
+        data(4 * i + 2) = b
+        data(4 * i + 3) = 255
+      octx.putImageData(img, 0, 0)
+      ctx.imageSmoothingEnabled = false
+      ctx.drawImage(off, 0, 0, size, size)
+
   private def drawPoints(ctx: dom.CanvasRenderingContext2D, xy: Array[Double], size: Double): Unit =
     val n = xy.length / 2
     val stride = math.max(1, n / MaxDrawnPoints)
