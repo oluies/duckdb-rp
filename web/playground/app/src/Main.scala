@@ -25,7 +25,7 @@ object Main:
   val tau = Var("1.0")
   val showPoints = Var(true)
   val axes = Var("widest")
-  val guard = Var("1")
+  val guard = Var("2")
 
   // State
   val ready = Var(false)
@@ -213,8 +213,8 @@ object Main:
       p("By default rp cuts every node at the midpoint of its first widest side, so the axes take turns whatever " +
         "the data look like. With ", code("axes := 'data'"), " (SparkDensityTree's axis rule) each node that is " +
         "split is cut along the axis whose two halves hold the most different counts, so cuts go where the points " +
-        "change. Try the horizontal bands: all their structure is along y, and with axes widest half the cuts " +
-        "land on x, where there is nothing to find."),
+        "change. Try the staircase or the fine stripes: along x they hardly change, and with axes widest half " +
+        "the cuts land on x, where there is little to find."),
       p("Two settings keep the rule from chasing noise. The ", b("guard"), " g admits an axis only if afterwards no " +
         "side is more than 2^g times another, so cells never become needles. The noise gate keeps the widest side " +
         "unless the better axis wins by more than chance would give (by default three standard deviations, ",

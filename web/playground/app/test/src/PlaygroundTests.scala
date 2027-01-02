@@ -58,13 +58,14 @@ object PlaygroundTests extends TestSuite:
     }
 
     test("axes := 'data' in the SQL, and the settings rp refuses") {
-      val s = Settings(Datasets.bands, 1000, 20, "seb", 10, "loocv", 1.0, axes = "data", guard = 2)
+      val s = Settings(Datasets.stripes, 1000, 20, "seb", 10, "loocv", 1.0, axes = "data", guard = 2)
       assert(Sql.histogram(s).endsWith("threshold := 10.0, axes := 'data', guard := 2) AS h FROM pts"))
       assert(!Sql.histogram(s.copy(axes = "widest")).contains("axes"))
       assert(s.problem.isEmpty && s.copy(axes = "widest", method = "mde").problem.isEmpty)
       assert(s.copy(priority = "spc").problem.exists(_.contains("priority seb")))
       assert(s.copy(method = "mde").problem.exists(_.contains("MDE")))
       assert(Sql.rule.contains("unnest(shown.h.rule)"))
+      assert(Datasets.all.map(_.name).exists(_.startsWith("Staircase")) && Datasets.all.contains(Datasets.stripes))
     }
 
     test("colour scale") {
